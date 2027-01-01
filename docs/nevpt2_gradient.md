@@ -51,8 +51,8 @@ edges"). The gradient adds:
 - **`sc_adjoint`** (#3314, #3318, #3324) and **`pc_adjoint`** (#3319,
   #3321, #3325): the class walks backwards, each einsum's adjoint the same
   einsum with the output and an operand swapping roles, onto `EnergyBars`
-  (a bar a field of `EnergyInputs`) and Λ; SC-QD's and PC-QD's couplings
-  backwards at H̄ = W.
+  (`fb_mrpt::inputs`, a bar a field of `EnergyInputs`) and Λ; SC-QD's and
+  PC-QD's couplings backwards at H̄ = W.
 - **`integrals`' adjoints** (#3312): h2e's, each slab's and the MO
   blocks', each adding onto Λ.
 - **`adjoint`** (#3323, #3432, #3433): the functional E(h, B, c) and its

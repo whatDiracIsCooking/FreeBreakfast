@@ -53,6 +53,7 @@ use super::sc::{
     product_len, product_set,
 };
 use crate::class::{Batch, Class, shares, sizes, tuples};
+use crate::inputs::EnergyInputs;
 use crate::integrals::{Counts, MoBlocks};
 use crate::nevpt2::adjoint::{Built, Functional, read};
 use crate::nevpt2::pc_adjoint::{
@@ -61,7 +62,7 @@ use crate::nevpt2::pc_adjoint::{
 use crate::nevpt2::pc_hvp::{Rotation, class_energy_hvp_at};
 use crate::nevpt2::pc_lift::{Lift, class_lift, lift_scratch};
 use crate::nevpt2::qd_hvp::sc_effective_hamiltonian_hvp_pool;
-use crate::nevpt2::sc::{ClassEnergies, ClassEnergy, EnergyInputs};
+use crate::nevpt2::sc::{ClassEnergies, ClassEnergy};
 use crate::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint_seeds_host;
 use crate::nevpt2::{pc, pc_adjoint, pc_hvp, sc_hvp, zc};
 

@@ -12,8 +12,8 @@ use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, permute};
 
 use super::STEP_DIVISOR;
+use crate::inputs::EnergyInputs;
 use crate::integrals::MoBlocks;
-use crate::nevpt2::sc::EnergyInputs;
 
 /// B_aa, B_ca, B_va and B_cv whole (B_vc is B_cv's swap).
 fn whole_blocks(b: &MoBlocks<impl DeviceSlice<f64>>) -> [Part<'_, f64>; 4] {

@@ -12,11 +12,12 @@ use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMu
 
 use super::{LINE, line_step, rungs, rungs_into};
 use crate::class::{Batch, Class};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{Counts, MoBlocks};
+use crate::nevpt2::sc::NUMERICAL_ZERO;
 #[cfg(doc)]
 use crate::nevpt2::sc::perturbers;
-use crate::nevpt2::sc::{EnergyInputs, NUMERICAL_ZERO};
-use crate::nevpt2::sc_adjoint::{EnergyBars, Report};
+use crate::nevpt2::sc_adjoint::Report;
 use crate::nevpt2::sc_second::{Along, Pass};
 
 /// What one direction's product did with the empty perturbers (the

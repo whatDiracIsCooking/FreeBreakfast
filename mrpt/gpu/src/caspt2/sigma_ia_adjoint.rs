@@ -69,8 +69,7 @@ use super::sigma_it_adjoint::{Bars, Side};
 use super::{Inputs, Space};
 use crate::class::Class;
 use crate::integrals::Counts;
-use crate::nevpt2::pc_adjoint::swapped;
-use crate::nevpt2::sc_adjoint::whole_mut;
+use crate::intermediates::adjoint::{swapped, whole_mut};
 
 /// An operand of the forward, or its bar.
 #[derive(Clone, Copy)]

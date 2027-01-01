@@ -20,8 +20,8 @@ use super::{Back, Fixed, Kept, Of, Out};
 use crate::class::{Class, shares, t_dims, t1_dims, tuples};
 use crate::integrals::{BlockSource, LambdaTarget};
 use crate::intermediates::Intermediate;
+use crate::intermediates::adjoint::offsets;
 use crate::nevpt2::pc::{ClassEnergy, Solved, Walk, dispatch};
-use crate::nevpt2::sc_adjoint::offsets;
 
 /// What every phase of a carved walk reads: the class and how it is
 /// walked, a fixed walk's held set, the batch's `step` over `extent`,

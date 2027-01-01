@@ -19,10 +19,9 @@ use super::{
     EffectiveBars, PairRuns, UNIFORM_WHO, UniformHeld, uniform_bars_lens, uniform_gathered,
     uniform_pair_runs, uniform_sets,
 };
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::nevpt2::adjoint::Field as F;
 use crate::nevpt2::qd_adjoint::{self, Handoff, QdAdjoint, QdBuilt, off_diagonal, qd_adjoint};
-use crate::nevpt2::sc::EnergyInputs;
-use crate::nevpt2::sc_adjoint::EnergyBars;
 
 /// What the base point's uniform walk reads and keeps: the point, and the
 /// held f3s, Ē's pair bars, the pairs' share of ȳ and (tu|vw)'s bar.

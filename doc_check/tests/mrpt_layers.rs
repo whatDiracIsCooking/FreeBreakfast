@@ -26,14 +26,14 @@ const THEORIES: [&str; 2] = ["caspt2", "nevpt2"];
 /// Today's sites, one entry a line in path order: the file from [`SRC`]
 /// and its count. It may only shrink.
 const SITES: &str = "\
-caspt2/adjoint/reverse.rs 3
-caspt2/classes/block.rs 2
+caspt2/adjoint/reverse.rs 2
+caspt2/classes/block.rs 1
 caspt2/classes/energy.rs 2
 caspt2/classes/layout.rs 1
-caspt2/classes/metric.rs 3
-caspt2/classes/pairs.rs 2
+caspt2/classes/metric.rs 1
+caspt2/classes/pairs.rs 1
 caspt2/classes.rs 1
-caspt2/classes_adjoint/dressing.rs 3
+caspt2/classes_adjoint/dressing.rs 1
 caspt2/classes_adjoint/pairs.rs 1
 caspt2/classes_adjoint/transition.rs 1
 caspt2/classes_adjoint/turn.rs 1
@@ -45,15 +45,10 @@ caspt2/lagrangian.rs 8
 caspt2/nac/fold.rs 2
 caspt2/nac/rotation.rs 2
 caspt2/nac.rs 2
-caspt2/sigma_ia_adjoint.rs 2
-caspt2/sigma_it_adjoint.rs 2
-caspt2/sigma_ta_adjoint.rs 2
 caspt2/solve/walks.rs 2
-caspt2/xms.rs 3
+caspt2/xms.rs 2
 caspt2/xms_adjoint/couplings.rs 1
 integrals/source.rs 1
-intermediates/builds.rs 2
-intermediates.rs 1
 ";
 
 /// The lines of `text`, the file at `path` from [`SRC`], that name a theory

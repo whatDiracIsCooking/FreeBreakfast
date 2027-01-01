@@ -18,10 +18,11 @@ mod stages;
 use super::qd_sc::QD_WHO;
 #[cfg(doc)]
 use super::qd_sc::qd_sc_cubic_product;
+use crate::inputs::EnergyBars;
 use crate::nevpt2::adjoint::Functional;
 use crate::nevpt2::hessian_product::qd_adjoint_tangent_scratch;
 use crate::nevpt2::qd_adjoint::{self, Handoff, QdAdjoint, QdBuilt};
-use crate::nevpt2::sc_adjoint::{EnergyBars, transition_len};
+use crate::nevpt2::sc_adjoint::transition_len;
 use crate::nevpt2::tangent::qd_outputs_len;
 use crate::nevpt2::zc;
 

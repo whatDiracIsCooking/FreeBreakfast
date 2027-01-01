@@ -13,10 +13,11 @@ use super::super::matrices::{Basis, MetricBack, dyall_back, matrix_bars, metric_
 use super::super::one_class::Ket;
 use super::super::span::{BasisSpan, HeldSpan, span_at, span_bar};
 use crate::class::{Class, n1, sizes};
+use crate::inputs::EnergyBars;
 use crate::integrals::Counts;
 use crate::intermediates::Intermediate;
+use crate::intermediates::adjoint::{builds_adjoint, whole_mut};
 use crate::nevpt2::pc::{Walk, dispatch};
-use crate::nevpt2::sc_adjoint::{EnergyBars, builds_adjoint, whole_mut};
 
 /// What every seed's bars after the walk read: the class and its ket,
 /// the held set and its matrices of a fixed walk, the ket's

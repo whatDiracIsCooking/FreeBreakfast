@@ -8,10 +8,9 @@ use fb_core_gpu::device::{DeviceSliceMut, GpuResources, HostSliceMut};
 use super::one_class::class_energy_adjoint;
 use super::plan::adjoint_scratch;
 use crate::class::{Batch, Class};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{BlockSource, Counts, LambdaTarget};
 use crate::nevpt2::pc::{ClassEnergies, ClassEnergy};
-use crate::nevpt2::sc::EnergyInputs;
-use crate::nevpt2::sc_adjoint::EnergyBars;
 
 /// Returns the `(device, pinned)` doubles of scratch
 /// [`class_energies_adjoint`] takes over `counts` at `batch`.

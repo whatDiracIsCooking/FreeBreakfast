@@ -55,11 +55,11 @@ use super::uniform_walk::uniform_walk;
 use crate::class::{
     Batch, Class, n1, one_body, shares, sizes, slab_dims, t_dims, t1_dims, tuples, walked, y_dims,
 };
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{BlockSource, Counts, LambdaTarget};
 use crate::intermediates::transition_derivative_scratch;
 use crate::nevpt2::pc::{ClassEnergy, h1e_v_dims, matrices, regroup_scratch};
-use crate::nevpt2::sc::EnergyInputs;
-use crate::nevpt2::sc_adjoint::{self, EnergyBars};
+use crate::nevpt2::sc_adjoint;
 
 /// A class's uniform reverse walk over `roots` states (the module's "The
 /// uniform solve backwards") at a batch of `width`, 0 the whole extent:

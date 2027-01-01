@@ -17,10 +17,10 @@ use super::layout::{dyall, empty, front_len, kept, made_len, metric, needs_dm3, 
 #[cfg(doc)]
 use super::{class_block, class_energy, shifted_class_energy};
 use crate::class::{self, Batch, Class};
+use crate::inputs::EnergyInputs;
 use crate::integrals::Counts;
 use crate::intermediates::Intermediate;
 use crate::nevpt2::pc::{self, ClassEnergy, Cut, Solved, Walk};
-use crate::nevpt2::sc::EnergyInputs;
 
 /// A paired class's ± coordinates (the module's "The ± coordinates"),
 /// beside PC's per-tuple ones: each field's index 0 is the + block, 1 the

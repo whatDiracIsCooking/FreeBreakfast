@@ -55,8 +55,6 @@ use fb_core_gpu::scope;
 use fb_mcscf::cut;
 use fb_recipes::einsum::{Block, permute};
 
-use super::super::sc::EnergyInputs;
-use super::super::sc_adjoint::EnergyBars;
 use super::adjoint::{
     BPieces, Field, Functional, LambdaMo, WalkStage, capped, other_target, tile_of, whole,
 };
@@ -70,6 +68,7 @@ use super::reversal::{
 };
 use super::reverse::add;
 use super::sizes::{streamed_scratch, trace_scratch};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{Streamed, StreamedBars};
 use crate::intermediates::{reversed_f3, reversed_f3_scratch};
 

@@ -6,8 +6,8 @@ use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::{GpuResources, Part};
 
 use crate::class::Batch;
+use crate::inputs::EnergyInputs;
 use crate::integrals::{BlockSource, Counts};
-use crate::nevpt2::sc::EnergyInputs;
 use crate::nevpt2::{pc, sc};
 
 /// What every call of the couplings reads: the guard, the walks' source,

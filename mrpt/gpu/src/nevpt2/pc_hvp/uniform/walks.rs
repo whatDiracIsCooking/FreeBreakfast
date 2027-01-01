@@ -13,6 +13,7 @@ use fb_core_gpu::device::{
 use super::tangent::{Primed, Sums};
 use super::{Carved, Ends, Line};
 use crate::class::n1;
+use crate::inputs::EnergyInputs;
 use crate::integrals::MoBlocks;
 use crate::nevpt2::pc::{dispatch, frame, stack};
 use crate::nevpt2::pc_adjoint::{Pooled, uniform_walk};
@@ -20,7 +21,6 @@ use crate::nevpt2::pc_hvp::algebra::{add, norm, put, with_read};
 use crate::nevpt2::pc_hvp::energy::{Rotation, laid};
 use crate::nevpt2::pc_hvp::span::{FAR, Span, span_bar_dot, span_turn};
 use crate::nevpt2::pc_hvp::uniform_slabs::{Unheld, lend};
-use crate::nevpt2::sc::EnergyInputs;
 use crate::nevpt2::sc_hvp::{LINE, moved, shift};
 
 /// An evaluation along the line: whether it is a rung's, its step and the

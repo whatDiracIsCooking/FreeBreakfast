@@ -10,6 +10,7 @@ use fb_core_gpu::device::{
 };
 
 use super::{Carved, Ends, Line};
+use crate::inputs::EnergyInputs;
 use crate::integrals::MoBlocks;
 use crate::nevpt2::pc::dispatch;
 use crate::nevpt2::pc_adjoint::{Held, HeldField, class_matrices, couplings_walk};
@@ -18,7 +19,6 @@ use crate::nevpt2::pc_hvp::energy::{Rotation, laid};
 use crate::nevpt2::pc_hvp::multipliers::{Solved, multipliers_tangent};
 use crate::nevpt2::pc_hvp::rows::{Mults, Probe, Scaled, Tangent, rows_len};
 use crate::nevpt2::pc_hvp::span::{FAR, Span, span_bar_dot, span_turn};
-use crate::nevpt2::sc::EnergyInputs;
 use crate::nevpt2::sc_hvp::{LINE, metric_step, moved, shift};
 
 impl<X: DeviceSlice<f64>, Y: DeviceSlice<f64>, B: HeldField> Line<'_, '_, X, Y, B> {

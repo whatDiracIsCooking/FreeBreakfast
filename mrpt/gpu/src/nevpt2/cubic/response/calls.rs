@@ -10,13 +10,13 @@ use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::{GpuResources, Part, PartMut, part};
 
 use super::spans::{BATCH, Pc};
+use crate::inputs::EnergyBars;
 use crate::nevpt2::adjoint::{Built, Functional};
 use crate::nevpt2::cubic_product::{pc_cubic_product, sc_cubic_product};
 use crate::nevpt2::hessian_product::{pc_hessian_product, sc_hessian_product};
 use crate::nevpt2::hessian_tangents::Degenerate;
 use crate::nevpt2::pc_adjoint::HeldPool;
 use crate::nevpt2::sc::{ClassEnergies, ClassEnergy};
-use crate::nevpt2::sc_adjoint::EnergyBars;
 use crate::nevpt2::sc_hvp::EmptyReport;
 use crate::nevpt2::{pc_adjoint, sc_adjoint};
 

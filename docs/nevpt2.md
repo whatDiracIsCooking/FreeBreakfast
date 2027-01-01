@@ -50,8 +50,9 @@ before any block exists. Its modules:
   ten external slabs, each slab over a batch of its batch axis.
 - **`intermediates`** (#3277, #3278): the classes' RDM-only blocks, each
   one `Intermediate` callable on its own, and the einsum lowering.
-- **`sc`** (#3277, #3278): a state's `EnergyInputs` and the eight SC
-  classes, each walked over its slabs and finished on the host.
+- **`inputs`** (#3277): a state's `EnergyInputs`.
+- **`sc`** (#3277, #3278): the eight SC classes, each walked over its
+  slabs and finished on the host.
 - **`pc`** (#3279, #3280): the eight PC classes over the same
   intermediates, each class's metric solved once.
 - **`qd`** (#3281, #3282): the SC and PC effective Hamiltonians' couplings

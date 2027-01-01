@@ -19,9 +19,10 @@ use crate::class::{
     Class, n1, one_body, sizes, slab_dims, t_dims, t1_dims, tuples, walked, y_dims,
 };
 use crate::integrals::{LambdaTarget, slab, slab_adjoint};
+use crate::intermediates::adjoint::swapped;
 use crate::intermediates::einsum;
 use crate::nevpt2::pc::Walk;
-use crate::nevpt2::pc_adjoint::{Basis, matrix_bars, swapped};
+use crate::nevpt2::pc_adjoint::{Basis, matrix_bars};
 
 /// V's reverse, over the state's slabs.
 pub(super) struct Reverse<'a, 'i> {

@@ -11,11 +11,11 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::Intermediate::{A3, A25};
 use super::Op::{Built, Delta, Dm1, Dm2, Dm3, F3ac, F3ca, H1e, H2e};
-use super::{A3_TRANSITION, Intermediate, Op, Row, einsum, terms};
-use crate::nevpt2::sc::EnergyInputs;
-use crate::nevpt2::sc_adjoint::{
-    EnergyBars, einsum_adjoint, einsum_adjoint_scratch, offsets, rows_adjoint_scratch, whole_mut,
+use super::adjoint::{
+    einsum_adjoint, einsum_adjoint_scratch, offsets, rows_adjoint_scratch, whole_mut,
 };
+use super::{A3_TRANSITION, Intermediate, Op, Row, einsum, terms};
+use crate::inputs::{EnergyBars, EnergyInputs};
 
 /// Builds the intermediate `which` of the state `inputs`, `n_act` its
 /// active orbitals, into `out` on `gpu`'s stream.

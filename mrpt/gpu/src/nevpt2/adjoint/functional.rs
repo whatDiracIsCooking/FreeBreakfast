@@ -48,9 +48,9 @@ use super::table::BUILDS;
 use super::tile::{capped, rows};
 use crate::class::Batch;
 use crate::integrals::{Counts, h2e_scratch};
+use crate::intermediates::adjoint::{einsum_adjoint_scratch, term_adjoint_scratch};
 use crate::intermediates::{einsum_scratch, quadratic_scratch};
 use crate::nevpt2::sc::class_energies_scratch;
-use crate::nevpt2::sc_adjoint::{einsum_adjoint_scratch, term_adjoint_scratch};
 
 /// The functional's shape: the class walk's counts, the frozen core in
 /// front of them, and the active electrons.

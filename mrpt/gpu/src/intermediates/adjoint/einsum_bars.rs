@@ -111,6 +111,23 @@ fn swap(spec: &str, k: usize) -> Result<Swap> {
     })
 }
 
+/// `spec`, a two-operand einsum `"A,B->O"`, with the output and operand
+/// `k` swapping roles: `"O,B->A"` or `"O,A->B"`, the string of operand
+/// `k`'s bar for a bar on the output.
+///
+/// # Errors
+/// `InvalidConfig` for a string of another shape.
+pub(crate) fn swapped(spec: &str, k: usize) -> Result<String> {
+    let shape = || Error::config(format!("nevpt2 PC reverse: {spec} is not \"A,B->O\""));
+    let (ins, out) = spec.split_once("->").ok_or_else(shape)?;
+    let (a, b) = ins.split_once(',').ok_or_else(shape)?;
+    Ok(match k {
+        0 => format!("{out},{b}->{a}"),
+        1 => format!("{out},{a}->{b}"),
+        _ => return Err(shape()),
+    })
+}
+
 /// The extents of `letters` among `ins`' terms of extents `dims`.
 fn letter_dims(letters: &[u8], ins: &[Vec<u8>], dims: &[&[usize]]) -> Vec<usize> {
     letters
@@ -316,7 +333,7 @@ fn term_plan(spec: &str, dims: &[&[usize]]) -> Result<TermPlan> {
 
 /// The doubles of scratch [`term_adjoint`] takes for any operand of
 /// `spec`.
-pub(in crate::nevpt2) fn term_adjoint_scratch(spec: &str, dims: &[&[usize]]) -> Result<usize> {
+pub(crate) fn term_adjoint_scratch(spec: &str, dims: &[&[usize]]) -> Result<usize> {
     let plan = term_plan(spec, dims)?;
     let tv = &plan.tv[..];
     let x_dims = [dims[plan.x], plan.m.map_or(dims[plan.x], |k| dims[k])];
@@ -352,7 +369,7 @@ pub(in crate::nevpt2) fn term_adjoint_scratch(spec: &str, dims: &[&[usize]]) -> 
     reason = "the term, its operand, the bars and the scratch"
 )]
 #[track_caller]
-pub(in crate::nevpt2) fn term_adjoint(
+pub(crate) fn term_adjoint(
     gpu: &GpuResources,
     spec: &str,
     operands: &[(Part<'_, f64>, &[usize])],

@@ -169,9 +169,8 @@ use fb_core_gpu::device::{
 pub use self::couplings::class_couplings_second;
 use super::pc_adjoint::{Held, HeldField};
 use super::pc_hvp::Rotation;
-use super::sc::EnergyInputs;
-use super::sc_adjoint::EnergyBars;
 use crate::class::{Batch, Class};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{Counts, MoBlocks};
 
 /// Builds the second derivative of the bars of `class` at the state

@@ -53,14 +53,14 @@ use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, Part, part, part_mut};
 use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::class::Batch;
+use fb_mrpt::inputs::{EnergyBars, EnergyInputs};
 use fb_mrpt::integrals::{Counts, MoBlocks};
 use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 use fb_mrpt::nevpt2::qd_hvp::{
     QdEmptyReport, sc_effective_hamiltonian_hvp_partnered, sc_effective_hamiltonian_hvp_pool,
     sc_effective_hamiltonian_hvp_pooled, sc_effective_hamiltonian_hvp_scratch,
 };
-use fb_mrpt::nevpt2::sc::{ClassEnergies, EnergyInputs};
-use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
+use fb_mrpt::nevpt2::sc::ClassEnergies;
 
 use crate::common;
 

@@ -20,10 +20,11 @@ use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, Part, Stream, part, part_mut};
 use fb_core_gpu::testing::upload;
 
-use super::{EnergyBars, Seed, adjoint_scratch, fixed, fixed_into, reverse, reverse_into};
+use super::{Seed, adjoint_scratch, fixed, fixed_into, reverse, reverse_into};
 use crate::class::{Batch, Class};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{Counts, MoBlocks};
-use crate::nevpt2::sc::{EnergyInputs, perturbers, walked};
+use crate::nevpt2::sc::{perturbers, walked};
 
 /// A small point every class but Sijrs walks at.
 pub(in crate::nevpt2) const COUNTS: Counts = Counts {

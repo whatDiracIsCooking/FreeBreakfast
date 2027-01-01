@@ -10,7 +10,6 @@ use fb_core_gpu::device::{
 use fb_core_gpu::scope;
 use fb_recipes::einsum::{Block, permute};
 
-use super::super::sc::EnergyInputs;
 use super::energy::own_class;
 use super::finish::finish_over;
 use super::poles::Poles;
@@ -22,6 +21,7 @@ use super::{class_energy, uniform_scratch};
 use crate::class::{
     Batch, Class, n1, one_body, shares, sizes, slab_dims, t_dims, t1_dims, tuples, walked, y_dims,
 };
+use crate::inputs::EnergyInputs;
 use crate::integrals::{BlockSource, Counts, slab};
 use crate::intermediates::einsum;
 

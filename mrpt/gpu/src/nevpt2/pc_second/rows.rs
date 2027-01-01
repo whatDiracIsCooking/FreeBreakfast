@@ -9,10 +9,10 @@ use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, HostSliceMut, part_mut, s
 
 use super::super::pc_adjoint::{Held, HeldField, Rows, couplings_walk};
 use super::super::pc_hvp::{ENTRY, Pair, each_tuple, laid, runs};
-use super::super::sc::EnergyInputs;
 use super::super::sc_hvp::{moved, shift};
 use super::couplings::{Sinks, Tangent, Walk};
 use crate::class::{Class, shares, sizes, tuples};
+use crate::inputs::EnergyInputs;
 use crate::integrals::Counts;
 
 /// `x` over the tuples `ts`, `m` modes each, a tuple's mode `k` at `f` of

@@ -84,10 +84,11 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::scope;
 
-use super::sc::{ClassEnergy, EnergyInputs, NUMERICAL_ZERO, perturbers, walked};
-use super::sc_adjoint::{EnergyBars, Report, Seed, fixed, fixed_into, takes_one_function};
+use super::sc::{ClassEnergy, NUMERICAL_ZERO, perturbers, walked};
+use super::sc_adjoint::{Report, Seed, fixed, fixed_into, takes_one_function};
 use super::sc_hvp::{LINE, hvp_scratch, line_step, moved, shift, shifted_lens};
 use crate::class::{Batch, Class};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{Counts, MoBlocks};
 
 mod sijrs;

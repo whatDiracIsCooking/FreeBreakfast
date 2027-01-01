@@ -11,9 +11,11 @@ use fb_core_gpu::scope;
 
 use super::multipliers::Dotted;
 use crate::class::{Batch, Class};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{Counts, MoBlocks};
-use crate::nevpt2::sc::{ClassEnergy, EnergyInputs};
-use crate::nevpt2::sc_adjoint::{EnergyBars, Seed, reverse, reverse_into, sijrs_along, whole_mut};
+use crate::intermediates::adjoint::whole_mut;
+use crate::nevpt2::sc::ClassEnergy;
+use crate::nevpt2::sc_adjoint::{Seed, reverse, reverse_into, sijrs_along};
 use crate::nevpt2::sc_hvp::{LINE, line_step, moved, shift, shifted_lens};
 
 /// The fixed seed at no multiplier: the walk's reads alone.

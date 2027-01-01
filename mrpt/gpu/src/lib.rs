@@ -7,6 +7,8 @@
 //!
 //! **What the two share is the crate's top:**
 //!
+//! - **The inputs** ([`inputs`]): one state's arrays the classes read,
+//!   and the bars a reverse walk adds onto.
 //! - **The integrals** ([`integrals`]): the MO blocks of the fitted B
 //!   that the classes read, the active `h2e`, and the ten external
 //!   four-index slabs, each built over a batch of its batch axis so no
@@ -31,6 +33,7 @@
 
 pub mod caspt2;
 pub mod class;
+pub mod inputs;
 pub mod integrals;
 pub mod intermediates;
 pub mod nevpt2;

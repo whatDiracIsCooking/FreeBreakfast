@@ -27,9 +27,10 @@ use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMu
 
 use super::{omissions, states};
 use crate::class::{self, Batch, Class};
+use crate::inputs::EnergyInputs;
 use crate::integrals::{BlockSource, Counts};
 use crate::nevpt2::pc;
-use crate::nevpt2::sc::{EnergyInputs, nearer};
+use crate::nevpt2::sc::nearer;
 
 /// Returns PC's couplings of `pairs`, n × n entries row-major over the MO
 /// blocks `blocks` on gpu0, as [`sc_effective_hamiltonian`](super::sc_effective_hamiltonian) takes them.
@@ -56,7 +57,7 @@ use crate::nevpt2::sc::{EnergyInputs, nearer};
 /// use fb_mrpt::nevpt2::pc::ClassEnergies;
 /// use fb_mrpt::nevpt2::qd::pc_effective_hamiltonian;
 /// use fb_mrpt::class::Batch;
-/// use fb_mrpt::nevpt2::sc::EnergyInputs;
+/// use fb_mrpt::inputs::EnergyInputs;
 ///
 /// // The step's shape over two states: the diagonal, then the pair.
 /// fn two_states(

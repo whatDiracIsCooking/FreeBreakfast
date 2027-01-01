@@ -13,7 +13,7 @@ use fb_core_gpu::device::{
 use fb_core_gpu::scope;
 use fb_recipes::einsum::{Block, permute};
 
-use super::super::sc_adjoint::{EnergyBars, transition_len};
+use super::super::sc_adjoint::transition_len;
 use super::adjoint::{
     BPieces, Field, Functional, LambdaAt, StreamedSeed, WalkOnto, WalkStage, builders_backward,
     frame_bars, lent, other_target, over_stage, read, tile_of, whole,
@@ -24,6 +24,7 @@ use super::entries::SeedHandoff;
 use super::forward::QdBuilt;
 use super::reversal::reverse_dm3_onto;
 use super::sizes::{OWN_RUNS, handoff_tile};
+use crate::inputs::EnergyBars;
 use crate::integrals::{MoBlocks, Streamed};
 
 /// `onto += from`, both `from.len()` long.

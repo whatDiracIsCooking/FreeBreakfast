@@ -9,7 +9,7 @@
 //! scratch [`adjoint_scratch`] sizes; the eight together are
 //! [`class_energies_adjoint`], over [`class_energies_adjoint_scratch`]'s.
 //! Each adds the class energy's raw partial derivatives onto
-//! [`EnergyBars`](super::sc_adjoint::EnergyBars) and onto Λ through each slab's adjoint
+//! [`EnergyBars`](crate::inputs::EnergyBars) and onto Λ through each slab's adjoint
 //! ([`slab_adjoint`](crate::integrals::slab_adjoint)). PC-QD-NEVPT2's couplings backwards at H̄ = W are
 //! [`pc_effective_hamiltonian_adjoint`], over
 //! [`pc_effective_hamiltonian_adjoint_scratch`]'s: the same walk, each
@@ -63,6 +63,6 @@ pub use one_class::{
     class_couplings_walk, class_couplings_walk_pooled, class_energy_adjoint, class_energy_walk,
 };
 pub use plan::adjoint_scratch;
-pub(crate) use plan::{back_scratch, contraction_scratch, swapped};
+pub(crate) use plan::{back_scratch, contraction_scratch};
 pub use uniform::{uniform_adjoint_scratch, uniform_class_adjoint, uniform_class_walk};
 pub(super) use uniform_walk::uniform_walk;

@@ -193,7 +193,7 @@ fn evaluate(at: &Point, weights: &[f64], d: &Point, ask: Ask) -> Eval {
             let [v0, v1, v2, v3] = &mut buffers;
             let [a0, a1, a2] = &mut adjoint;
             // The roots' dm1 and their tangents, as the walks are handed them.
-            let own = |pairs: &[fb_mrpt::nevpt2::sc::EnergyInputs<'_>]| -> Vec<Vec<f64>> {
+            let own = |pairs: &[fb_mrpt::inputs::EnergyInputs<'_>]| -> Vec<Vec<f64>> {
                 (0..n)
                     .map(|r| download(&budget, 0, stream, &pairs[r * n + r].dm1).unwrap())
                     .collect()

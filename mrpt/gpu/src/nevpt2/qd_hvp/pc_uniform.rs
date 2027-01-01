@@ -47,6 +47,7 @@ use super::pc::NO_LIFT;
 use super::walk_parts::{SijrsLine, in_dispatch, sijrs_at_trace};
 use crate::class;
 use crate::class::{Batch, Class};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{Counts, MoBlocks};
 use crate::nevpt2::adjoint::{put, read};
 use crate::nevpt2::pc_adjoint::{Held, HeldPool};
@@ -56,8 +57,8 @@ use crate::nevpt2::pc_hvp::{
 use crate::nevpt2::pc_lift::{Lift, class_uniform_lift, kept_refusal, uniform_lift_scratch};
 use crate::nevpt2::qd::states;
 use crate::nevpt2::qd_adjoint::active_hamiltonian;
-use crate::nevpt2::sc::{EnergyInputs, walked};
-use crate::nevpt2::sc_adjoint::{EnergyBars, joined};
+use crate::nevpt2::sc::walked;
+use crate::nevpt2::sc_adjoint::joined;
 
 /// Returns the `(device, pinned)` doubles of scratch
 /// [`pc_effective_hamiltonian_uniform_hvp`] takes over `counts` for

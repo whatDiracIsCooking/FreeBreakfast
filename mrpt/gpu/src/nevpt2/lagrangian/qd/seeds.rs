@@ -23,10 +23,10 @@ use super::super::{
     Adjoints, GPU0, Point, QdGiven, QdLagrangian, Response, Seed, Solved, States, Tenants,
     not_streamed,
 };
+use crate::inputs::EnergyBars;
 use crate::integrals::{Streamed, StreamedBars};
 use crate::nevpt2::adjoint::{BPieces, BRead, LambdaAt, LambdaMo, WalkOnto, other_target};
 use crate::nevpt2::qd_adjoint::{QdAdjoint, QdBuilt, SeedHandoff};
-use crate::nevpt2::sc_adjoint::EnergyBars;
 
 impl<'a> Tenants<'a> {
     /// E\[W\] backwards over several seeds W^s at once, the first part of

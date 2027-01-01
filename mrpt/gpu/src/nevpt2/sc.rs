@@ -76,9 +76,10 @@ use std::ops::DerefMut;
 use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut};
 
 use crate::class::{Batch, Class};
+use crate::inputs::EnergyInputs;
 use crate::integrals::{BlockSource, Counts};
 #[cfg(doc)]
 use crate::integrals::{ExtBlock, slab};
@@ -104,45 +105,6 @@ use self::walk::{Entry, Tenants, walk};
 /// PySCF's `NUMERICAL_ZERO`: a perturber whose norm is at most this is
 /// dropped, and a one-function class whose ⟨Y, Y⟩ is falls back to it.
 pub(super) const NUMERICAL_ZERO: f64 = 1e-14;
-
-/// Holds one state's arrays the classes read, each dense row-major on gpu0
-/// but the orbital energies, which the host finish reads.
-///
-/// The state has `n_act` active, `n_core` correlated core and `n_virt`
-/// virtual orbitals ([`Counts`]). The energy is a function of `(h, B, c)`
-/// through them: B through the slabs, the CI vector through the RDMs. Sr,
-/// Si and Sir read the `h1e_v_*`; Sr, Si, Sir, Srs and Sij dm3, and Sr and
-/// Si f3ca and f3ac.
-#[derive(Clone, Copy)]
-pub struct EnergyInputs<'a> {
-    /// The active `h1eff`, `n_act²`.
-    pub h1e: Part<'a, f64>,
-    /// `h2e[t, u, v, w] = (tv|uw)`, `n_act⁴`, as
-    /// [`h2e`](crate::integrals::h2e) writes it.
-    pub h2e: Part<'a, f64>,
-    /// `h1eff[v, a] − Σ_b (vb|ba)`, `n_virt × n_act`: Sr's.
-    pub h1e_v_sr: Part<'a, f64>,
-    /// `h1eff[a, c]`, `n_act × n_core`: Si's.
-    pub h1e_v_si: Part<'a, f64>,
-    /// `h1eff[v, c]`, `n_virt × n_core`: Sir's.
-    pub h1e_v_sir: Part<'a, f64>,
-    /// The spin-summed 1-RDM, `n_act²`.
-    pub dm1: Part<'a, f64>,
-    /// The 2-RDM, `n_act⁴`, PySCF `make_dm123`'s.
-    pub dm2: Part<'a, f64>,
-    /// The 3-RDM, `n_act⁶`, `make_dm123`'s, not reordered.
-    pub dm3: Part<'a, f64>,
-    /// PySCF's f3ca, `n_act⁶`.
-    pub f3ca: Part<'a, f64>,
-    /// PySCF's f3ac, `n_act⁶`.
-    pub f3ac: Part<'a, f64>,
-    /// The identity, `n_act²`: the intermediates' δ.
-    pub delta: Part<'a, f64>,
-    /// The canonical correlated core orbital energies, `n_core`, host.
-    pub e_core: &'a [f64],
-    /// The canonical virtual orbital energies, `n_virt`, host.
-    pub e_virt: &'a [f64],
-}
 
 /// One class's answer for one state.
 #[derive(Clone, Debug, PartialEq)]

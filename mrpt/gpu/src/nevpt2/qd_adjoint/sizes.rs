@@ -4,15 +4,16 @@
 use fb_ci::rdm::{Parity, rdm3_adjoint_scratch_len};
 use fb_core::error_handling::Result;
 
-#[cfg(doc)]
-use super::super::sc_adjoint::EnergyBars;
-use super::super::sc_adjoint::{einsum_adjoint_scratch, transition_len};
+use super::super::sc_adjoint::transition_len;
 use super::adjoint::{Field, Functional, capped};
 use super::dm3_traces::trace_spec;
 #[cfg(doc)]
 use super::entries::{qd_adjoint, qd_adjoint_streamed, qd_adjoint_streamed_seeds};
 #[cfg(doc)]
 use super::forward::{builders, builders_streamed};
+#[cfg(doc)]
+use crate::inputs::EnergyBars;
+use crate::intermediates::adjoint::einsum_adjoint_scratch;
 
 /// A root's runs of bars: its own dm1, dm2, dm3, f3ca and f3ac, and five
 /// empty ones, the shared fields' its [`EnergyBars`] does not read.

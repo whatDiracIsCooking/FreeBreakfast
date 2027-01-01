@@ -32,8 +32,8 @@ use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, Part, Stream, part, part_mut};
 use fb_core_gpu::testing::{download, upload};
+use fb_mrpt::inputs::EnergyInputs;
 use fb_mrpt::intermediates::{Intermediate as I, make, make_transition};
-use fb_mrpt::nevpt2::sc::EnergyInputs;
 
 use crate::common::qd_point::{ledger, must};
 

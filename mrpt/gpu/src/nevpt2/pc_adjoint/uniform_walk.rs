@@ -22,10 +22,10 @@ use super::held::{Held, HeldField, Report};
 use super::one_class::none;
 use super::uniform::UniformRows;
 use crate::class::{Batch, Class, n1, sizes, tuples};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{BlockSource, Counts, LambdaTarget};
 use crate::nevpt2::pc::{ClassEnergy, dispatch, frame};
-use crate::nevpt2::sc::EnergyInputs;
-use crate::nevpt2::sc_adjoint::{self, EnergyBars, Seed};
+use crate::nevpt2::sc_adjoint::{self, Seed};
 
 /// The walk's extents: the class's `d` and `n1`, `roots` states stacked
 /// to `big`, the extent's `total` tuples, the orbital counts, `m` kept

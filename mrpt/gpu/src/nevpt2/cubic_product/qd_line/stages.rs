@@ -16,10 +16,10 @@ use super::{
     Carved, Ends, Extents, KeptHosts, ODD, QdLine, QdLineWalks, QdRoom, Walked, keep_sets,
     keep_transition, moved_onto, seed_sets,
 };
+use crate::inputs::EnergyBars;
 use crate::nevpt2::adjoint::{read, symmetrize};
 use crate::nevpt2::hessian_product::{qd_adjoint_tangent, qd_orthonormal, source_tangent};
 use crate::nevpt2::qd_adjoint::{self, Handoff, QdAdjoint, QdBuilt, off_diagonal};
-use crate::nevpt2::sc_adjoint::EnergyBars;
 use crate::nevpt2::tangent::{qd_builders_second, qd_builders_tangent};
 use crate::nevpt2::zc;
 

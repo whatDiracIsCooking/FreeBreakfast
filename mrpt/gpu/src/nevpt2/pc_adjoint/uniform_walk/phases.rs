@@ -16,10 +16,9 @@ use super::report::held_report;
 use super::solve::{pencil_or_held, t_and_zeros};
 use super::{Sizes, Stack, Stacked};
 use crate::class::{Class, n1, shares, sizes, t_dims, t1_dims, tuples};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{BlockSource, Counts, LambdaTarget};
 use crate::nevpt2::pc::{ClassEnergy, Poles, Solved, Walk, dispatch, stack};
-use crate::nevpt2::sc::EnergyInputs;
-use crate::nevpt2::sc_adjoint::EnergyBars;
 
 /// What every phase of the walk reads: the class and its blocks, every
 /// pair's inputs, a fixed walk's held set, the cut's floor, the report,

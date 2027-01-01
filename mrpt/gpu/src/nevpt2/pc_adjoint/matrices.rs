@@ -22,13 +22,13 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::one_class::{Order, build};
 use crate::class::{Class, n1, sizes};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::Counts;
+use crate::intermediates::adjoint::{einsum_adjoint, offsets};
 use crate::intermediates::{Intermediate, einsum_scratch};
 use crate::nevpt2::pc::{
     S3_METRIC, S3_ONE_BODY, SIR_S22, Walk, dispatch, matrices, regroup_scratch,
 };
-use crate::nevpt2::sc::EnergyInputs;
-use crate::nevpt2::sc_adjoint::{EnergyBars, einsum_adjoint, offsets};
 
 /// K̄, the bar on a class's K (row-major `d × d`, as K was built), onto its
 /// Dyall block's bar among the intermediates `built` (of `lens`) in

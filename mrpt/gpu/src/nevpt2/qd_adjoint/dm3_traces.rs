@@ -3,8 +3,8 @@
 use fb_core::error_handling::Status;
 use fb_core_gpu::device::{DeviceSliceMut, GpuResources, Part, part, split_at_mut};
 
-use super::super::sc_adjoint::einsum_adjoint;
 use super::adjoint::{BUILDS, Field};
+use crate::intermediates::adjoint::einsum_adjoint;
 use crate::intermediates::einsum;
 
 /// The trace build's string whose output is `out`, dm2's or dm1's.

@@ -20,8 +20,9 @@ use super::tables::{
     Src, Term, builds, extent, h_terms, h1e_v_dims, norm_builds, norm_terms, one_function,
     perturbers, reads_state, slab_dims, slabs, table_count, walked, whole_count,
 };
-use super::{ClassEnergy, EnergyInputs, NUMERICAL_ZERO};
+use super::{ClassEnergy, NUMERICAL_ZERO};
 use crate::class::{Batch, Class};
+use crate::inputs::EnergyInputs;
 use crate::integrals::{BlockSource, Counts, ExtBlock, slab};
 use crate::intermediates::{Intermediate, make, quadratic};
 

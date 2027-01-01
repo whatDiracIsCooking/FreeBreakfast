@@ -67,13 +67,13 @@ use fb_recipes::einsum::{Block, permute};
 use super::back::{
     Arrays, Frame, Line, RdmBars, RdmOnto, Slot, integrals_back, polarized, table_back,
 };
+use crate::inputs::EnergyBars;
 #[cfg(doc)]
 use crate::integrals::h2e_adjoint;
 use crate::nevpt2::adjoint::{
     Built, Field as F, Functional, Shape, cut, read, sc_adjoint, tile_of, whole,
 };
 use crate::nevpt2::sc::ClassEnergies;
-use crate::nevpt2::sc_adjoint::EnergyBars;
 use crate::nevpt2::tangent::builders_tangent;
 
 /// The scratch's head [`adjoint_tangent`] holds across a direction: dm3's

@@ -188,6 +188,7 @@ use fb_core_gpu::testing::upload;
 use fb_io::npy::read_npy;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mrpt::class::{Batch, Class};
+use fb_mrpt::inputs::EnergyInputs;
 use fb_mrpt::integrals::{Counts, MoBlocks};
 use fb_mrpt::nevpt2::pc;
 use fb_mrpt::nevpt2::qd::{
@@ -197,7 +198,7 @@ use fb_mrpt::nevpt2::qd::{
     sc_effective_hamiltonian_host, sc_effective_hamiltonian_with_denominator,
     sc_effective_hamiltonian_with_denominator_into,
 };
-use fb_mrpt::nevpt2::sc::{ClassEnergies, EnergyInputs, class_energies, class_energies_scratch};
+use fb_mrpt::nevpt2::sc::{ClassEnergies, class_energies, class_energies_scratch};
 use nevpt2_reference::{Ask, Reference, System, Variant, gradient};
 
 use crate::common::water::TOLERANCE;
@@ -1750,9 +1751,8 @@ fn state_holds(
     rigid(label, positions, &got.total);
 }
 
-/// The open-shell doublet, the skew water cation's CAS(5,4) at N_α =
-/// 3, N_β = 2 from its ROHF: its one root's SC and PC gradients
-/// (`ss`).
+/// The open-shell doublet, the skew water cation's CAS(5,4) at N_α = 3,
+/// N_β = 2 from its ROHF: its one root's SC and PC gradients (`ss`).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn doublet_one_root_sc_and_pc_are_the_differences() {

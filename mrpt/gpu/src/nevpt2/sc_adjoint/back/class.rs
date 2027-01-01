@@ -15,19 +15,18 @@ use fb_core_gpu::device::{
 use fb_core_gpu::scope;
 use fb_recipes::einsum::{Block, permute};
 
-use super::super::bars::EnergyBars;
-use super::super::einsum_bars::term_adjoint;
 use super::super::finish::{Finish, Seed, Tables, takes_one_function};
-use super::super::helpers::{dispatch, earlier, missing, offsets, whole_mut};
+use super::super::helpers::{earlier, missing};
 use super::super::sc::{
-    ClassEnergy, EnergyInputs, NUMERICAL_ZERO, Src, Term, builds, extent, h_terms, h1e_v_dims,
-    norm_builds, norm_terms, one_function, reads_state, slab_dims, slabs, table_count, whole_count,
+    ClassEnergy, NUMERICAL_ZERO, Src, Term, builds, extent, h_terms, h1e_v_dims, norm_builds,
+    norm_terms, one_function, reads_state, slab_dims, slabs, table_count, whole_count,
     without_overlap,
 };
-use super::super::sweep::builds_adjoint;
 use super::{Back, Seeded, Walked};
 use crate::class::Class;
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{BlockSource, Counts, LambdaTarget, slab, slab_adjoint};
+use crate::intermediates::adjoint::{builds_adjoint, dispatch, offsets, term_adjoint, whole_mut};
 use crate::intermediates::{Intermediate, make, quadratic};
 
 /// What every stage of one class's walk reads.

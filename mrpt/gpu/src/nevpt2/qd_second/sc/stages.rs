@@ -12,14 +12,13 @@ use super::super::Scratch;
 use super::super::jets::finish;
 use super::QdSecondEmpty;
 use crate::class::{Batch, Class};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{Counts, MoBlocks};
 use crate::nevpt2::qd::eight;
 use crate::nevpt2::qd_adjoint::off_diagonal;
 use crate::nevpt2::qd_hvp::{ZERO, pair_rungs_into, with_pair};
-use crate::nevpt2::sc::{ClassEnergies, ClassEnergy, EnergyInputs};
-use crate::nevpt2::sc_adjoint::{
-    EnergyBars, Report, Seed, fixed, joined, reverse_into, transition_len,
-};
+use crate::nevpt2::sc::{ClassEnergies, ClassEnergy};
+use crate::nevpt2::sc_adjoint::{Report, Seed, fixed, joined, reverse_into, transition_len};
 use crate::nevpt2::sc_hvp::{LINE, line_step, moved, shift};
 use crate::nevpt2::sc_second::{Jet, Stencil, combine, guarded, lin, walk};
 

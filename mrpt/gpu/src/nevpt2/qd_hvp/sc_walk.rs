@@ -41,11 +41,12 @@ use super::sc::{QdEmptyReport, WHO};
 #[cfg(doc)]
 use super::sc::{sc_effective_hamiltonian_hvp_partnered, sc_effective_hamiltonian_hvp_pooled};
 use crate::class::{Batch, Class};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{Counts, MoBlocks};
 use crate::nevpt2::pc_adjoint::Report as Lender;
 use crate::nevpt2::qd::states;
-use crate::nevpt2::sc::{ClassEnergies, ClassEnergy, EnergyInputs, walked};
-use crate::nevpt2::sc_adjoint::{EnergyBars, Report, transition_len};
+use crate::nevpt2::sc::{ClassEnergies, ClassEnergy, walked};
+use crate::nevpt2::sc_adjoint::{Report, transition_len};
 use crate::nevpt2::sc_hvp::Rounding;
 
 /// A report's rows, `count` zeros each, lent from `store`.

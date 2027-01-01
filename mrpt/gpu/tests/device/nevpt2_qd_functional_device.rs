@@ -96,6 +96,7 @@ use fb_core_gpu::flow::{
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::{Bases, EriDims, EriManager, pair_columns};
 use fb_mrpt::class::Batch;
+use fb_mrpt::inputs::EnergyInputs;
 use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES, WalkStage, sc_adjoint};
 use fb_mrpt::nevpt2::pc;
@@ -109,7 +110,7 @@ use fb_mrpt::nevpt2::qd_adjoint::{
     qd_adjoint_seeds, qd_adjoint_streamed, qd_adjoint_streamed_seeds, streamed_lens,
     streamed_scratch,
 };
-use fb_mrpt::nevpt2::sc::{ClassEnergies, ClassEnergy, EnergyInputs, class_energies_scratch};
+use fb_mrpt::nevpt2::sc::{ClassEnergies, ClassEnergy, class_energies_scratch};
 use fb_mrpt::nevpt2::sc_adjoint::{
     class_energies_adjoint, class_energies_adjoint_scratch, sc_effective_hamiltonian_adjoint,
     sc_effective_hamiltonian_adjoint_scratch, sc_effective_hamiltonian_adjoint_seeds,
@@ -551,8 +552,7 @@ struct Adjoint {
 }
 
 /// One root at weight 1 and W = 1 against `sc_adjoint` over the walk's
-/// one-root reverse: h̄, Λ, y, ε each, and the weight bar against
-/// ⟨γ̄, γ⟩.
+/// one-root reverse: h̄, Λ, y, ε each, and the weight bar against ⟨γ̄, γ⟩.
 struct OneRoot {
     walk: Walk,
     frozen: usize,

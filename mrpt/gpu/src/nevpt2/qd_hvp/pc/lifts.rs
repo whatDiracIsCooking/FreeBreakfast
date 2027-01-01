@@ -17,11 +17,12 @@ use super::pc_effective_hamiltonian_lifts;
 use super::{LIFT_WHO, pc_effective_hamiltonian_lifts_scratch};
 use crate::class;
 use crate::class::Class;
+use crate::inputs::EnergyInputs;
 use crate::integrals::Counts;
 use crate::nevpt2::adjoint::{put, read};
 use crate::nevpt2::pc_adjoint::Held;
 use crate::nevpt2::pc_lift::{Lift, class_couplings_lift};
-use crate::nevpt2::sc::{EnergyInputs, walked};
+use crate::nevpt2::sc::walked;
 
 /// The lengths [`pc_effective_hamiltonian_lifts`] is given, as its refusal
 /// reads them.

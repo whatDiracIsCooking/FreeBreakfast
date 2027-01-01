@@ -52,8 +52,8 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::put;
 use super::qd::states;
-use super::sc::EnergyInputs;
 use crate::class::Class;
+use crate::inputs::EnergyInputs;
 use crate::integrals::Counts;
 use crate::intermediates::{einsum, einsum_scratch};
 

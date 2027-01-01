@@ -86,8 +86,8 @@ use fb_core_gpu::device::{
 
 use super::pc::{Walk, dispatch, relative_cut};
 use super::pc_adjoint::{Held, class_matrices, class_matrices_scratch, matrices_len};
-use super::sc::EnergyInputs;
 use crate::class::{Class, n1, sizes};
+use crate::inputs::EnergyInputs;
 use crate::integrals::Counts;
 
 mod schur;

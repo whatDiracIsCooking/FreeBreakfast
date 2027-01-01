@@ -32,9 +32,10 @@ use fb_core_gpu::device::{GpuResources, Stream, part};
 use fb_core_gpu::testing::upload;
 use fb_io::npy::read_npy;
 use fb_mrpt::class::Batch;
+use fb_mrpt::inputs::EnergyInputs;
 use fb_mrpt::integrals::{Counts, MoBlocks};
 use fb_mrpt::nevpt2::qd::sc_effective_hamiltonian;
-use fb_mrpt::nevpt2::sc::{ClassEnergies, EnergyInputs, class_energies_scratch};
+use fb_mrpt::nevpt2::sc::{ClassEnergies, class_energies_scratch};
 
 use super::fd;
 

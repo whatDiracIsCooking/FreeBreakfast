@@ -46,6 +46,7 @@ use super::qd_sc::QdScHessianProduct;
 use super::qd_uniform_body::{qd_uniform_adjoint_tangent, qd_uniform_adjoint_tangent_scratch};
 use super::sc::{Directions, Ends, Fields, Lens, Point, Walks, product_len};
 use crate::class::{Batch, Class, shares, sizes, tuples};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::Counts;
 use crate::nevpt2::adjoint::{Functional, put, read};
 use crate::nevpt2::pc_adjoint::{Held, HeldPool, Pooled, uniform_adjoint_scratch, uniform_walk};
@@ -58,8 +59,6 @@ use crate::nevpt2::qd_hvp::{
     pc_effective_hamiltonian_uniform_hvp_scratch, pc_effective_hamiltonian_uniform_lifts,
     pc_effective_hamiltonian_uniform_lifts_scratch,
 };
-use crate::nevpt2::sc::EnergyInputs;
-use crate::nevpt2::sc_adjoint::EnergyBars;
 use crate::nevpt2::tangent::qd_uniform_outputs_len;
 use crate::nevpt2::{pc, zc};
 

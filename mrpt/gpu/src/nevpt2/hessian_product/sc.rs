@@ -77,12 +77,11 @@ use super::phi::phi_tangent_scratch;
 use super::phi::{phi_held, phi_tangent};
 use super::source::source_tangent;
 use crate::class::Batch;
+use crate::inputs::EnergyBars;
 use crate::integrals::Counts;
 use crate::nevpt2::adjoint::{Built, Functional, read};
 use crate::nevpt2::sc::ClassEnergies;
-use crate::nevpt2::sc_adjoint::{
-    EnergyBars, class_energies_adjoint, class_energies_adjoint_scratch,
-};
+use crate::nevpt2::sc_adjoint::{class_energies_adjoint, class_energies_adjoint_scratch};
 use crate::nevpt2::sc_hvp::{
     EmptyReport, class_energies_hvp_partnered, class_energies_hvp_scratch,
 };

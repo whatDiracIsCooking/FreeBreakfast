@@ -39,10 +39,10 @@ use super::{
 #[cfg(doc)]
 use super::{KEPT, schur_overlap};
 use crate::class::{Class, sizes};
+use crate::inputs::EnergyInputs;
 use crate::integrals::Counts;
 use crate::nevpt2::pc::{Walk, dispatch, relative_cut};
 use crate::nevpt2::pc_adjoint::{class_matrices, class_matrices_scratch, matrices_len};
-use crate::nevpt2::sc::EnergyInputs;
 
 /// Returns the doubles `(device, pinned)` of scratch
 /// [`class_uniform_lift`] takes for `class` over `counts` and `roots`
