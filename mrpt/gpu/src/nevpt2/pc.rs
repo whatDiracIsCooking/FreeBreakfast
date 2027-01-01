@@ -8,7 +8,7 @@
 //! [`class_energies`], over [`class_energies_scratch`]'s. A state's inputs
 //! are SC's [`EnergyInputs`], its classes the crate's [`Class`] and its
 //! widths its [`Batch`]; Sijrs has no active index, so its PC energy is
-//! SC's, and [`class_energy`] of it is `sc::class_energy`'s.
+//! SC's, and [`class_energy`] of it is [`crate::class_solve`]'s.
 //!
 //! # The solve
 //!

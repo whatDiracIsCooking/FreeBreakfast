@@ -77,7 +77,7 @@ mrpt/gpu/src/intermediates.rs 95
 mrpt/gpu/src/nevpt2/mod.rs 122
 mrpt/gpu/src/nevpt2/pc_lift.rs 75
 mrpt/gpu/src/nevpt2/pc_second.rs 158
-mrpt/gpu/src/nevpt2/sc.rs 72
+mrpt/gpu/src/nevpt2/sc.rs 68
 mrpt/gpu/src/nevpt2/sc_hvp.rs 165
 mrpt/gpu/src/nevpt2/sc_second.rs 77
 mrpt/gpu/src/nevpt2/tangent.rs 150

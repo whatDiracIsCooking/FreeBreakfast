@@ -26,11 +26,10 @@ use super::layout::{
 #[cfg(doc)]
 use super::pairs::paired;
 use crate::class::{self, Batch, Class};
-use crate::class_solve::{ClassEnergy, Cut, Poles, Solved, Walk, finish_shifted};
+use crate::class_solve::{self, ClassEnergy, Cut, Poles, Solved, Walk, finish_shifted};
 use crate::inputs::EnergyInputs;
 use crate::integrals::{Counts, ExtBlock, MoBlocks, slab};
 use crate::intermediates::Intermediate;
-use crate::nevpt2::sc;
 
 /// Returns the uncoupled energy, cut and amplitudes of `class` for the
 /// state `inputs` on gpu0 (the module's "The denominators").
@@ -340,10 +339,9 @@ fn sijrs<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let c = inputs.space.counts;
     if shift == Shift::None {
         let batch = Batch::Width(step);
-        let class = Class::Sijrs;
-        let sijrs = sc::class_energy(gpu, class, &c, &inputs.blocks, of, batch, host, scratch)
+        let (_, energy) = class_solve::sijrs(gpu, &c, &inputs.blocks, of, batch, host, scratch)
             .map_err(|e| e.with_context("caspt2"))?;
-        Ok((sijrs.energy, sijrs.energy))
+        Ok((energy, energy))
     } else {
         sijrs_shifted(gpu, &c, &inputs.blocks, of, shift, host, scratch)
     }
@@ -605,8 +603,8 @@ where
 /// Sijrs's E_shift and E2 at `shift` over `of`'s orbital energies
 /// `(e_core, e_virt)`: each core orbital i's slab `g[i, r, j, s]` built
 /// into `scratch` and read back through `host` (both `n_core n_virt²`
-/// doubles, at least, as `sc::scratch`'s at a batch of one), and with
-/// `θ = 2 g − g[i, s, j, r]` and `D = ε_r + ε_s − ε_i − ε_j`,
+/// doubles, at least, as `class_solve::sijrs_scratch`'s at a batch of
+/// one), and with `θ = 2 g − g[i, s, j, r]` and `D = ε_r + ε_s − ε_i − ε_j`,
 /// `E_shift = −Σ g θ / D′` and `E2 = E_shift − Σ σ(D) g θ / D′²`,
 /// `D′ = D + σ(D)`.
 ///

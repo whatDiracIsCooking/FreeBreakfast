@@ -46,7 +46,7 @@ use super::walk::Entry;
 #[cfg(doc)]
 use super::{class_energies_scratch, scratch};
 use crate::class::{Batch, Class, sizes, tuples};
-use crate::class_solve::{ClassEnergies, ClassEnergy, Walk};
+use crate::class_solve::{ClassEnergies, ClassEnergy, Walk, sijrs, sijrs_nearest};
 use crate::inputs::EnergyInputs;
 use crate::integrals::{BlockSource, Counts};
 
@@ -60,7 +60,7 @@ use crate::integrals::{BlockSource, Counts};
 /// [`scratch`]'s doubles at syevd's work over the class's orders, which
 /// this queries on `gpu`; `info` and `host_info` one `i32` each, the
 /// eigensolves' flag. It synchronizes twice for the solve and once a slab.
-/// Sijrs is `sc::class_energy`'s, its energy alone.
+/// Sijrs is [`crate::class_solve`]'s, its energy alone.
 ///
 /// # Errors
 /// `InvalidConfig` for `scratch` or `host` under [`scratch`]'s, or a
@@ -131,7 +131,7 @@ where
 
 /// [`class_energy`]'s body, and beside it the smallest denominator its
 /// walk forms, `min |λ_k + Δ_t|` over every tuple and kept mode (the
-/// poles' nearest), Sijrs's SC's ([`sc::sijrs_nearest`]); infinite with
+/// poles' nearest), Sijrs's its own ([`sijrs_nearest`]); infinite with
 /// no tuple, NaN where one is NaN.
 #[expect(clippy::too_many_arguments, reason = "class_energy's")]
 #[track_caller]
@@ -153,13 +153,13 @@ where
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
     if class == Class::Sijrs {
-        let of_sc = sc::class_energy(gpu, class, counts, blocks, inputs, batch, host, scratch)?;
+        let (_, energy) = sijrs(gpu, counts, blocks, inputs, batch, host, scratch)?;
         let nearest = match sc::walked(class, counts) {
-            true => sc::sijrs_nearest(inputs.e_core, inputs.e_virt),
+            true => sijrs_nearest(inputs.e_core, inputs.e_virt),
             false => f64::INFINITY,
         };
         let energy = ClassEnergy {
-            energy: of_sc.energy,
+            energy,
             ..ClassEnergy::none()
         };
         return Ok((energy, nearest));
@@ -357,7 +357,7 @@ where
 /// class's U is read into its head, the class's and its bras' while the
 /// class walks, and every [`ClassEnergy::u`] is empty. Beside them the
 /// smallest denominator J's walks form, `min |λ_k + Δ_t|` over every
-/// class's tuples and kept modes, Sijrs's SC's ([`sc::sijrs_nearest`]);
+/// class's tuples and kept modes, Sijrs's its own ([`sijrs_nearest`]);
 /// infinite with none, NaN where one is NaN. Each bra's element is its
 /// eight classes, each `energy` the coupling, its cut the ket's and its U
 /// and amplitudes empty, Sijrs's zero (⟨I|J⟩ = 0). QD's diagonal walk

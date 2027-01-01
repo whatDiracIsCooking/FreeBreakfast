@@ -3,14 +3,13 @@
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::widest_in;
 
-use super::super::sc::{self};
 use super::h1e_v_dims;
 #[cfg(doc)]
 use super::{class_energies, class_energy};
 use crate::class::{
     Batch, Class, n1, one_body, shares, sizes, slab_dims, t_dims, t1_dims, tuples, walked, y_dims,
 };
-use crate::class_solve::{matrices, regroup_scratch};
+use crate::class_solve::{matrices, regroup_scratch, sijrs_scratch};
 use crate::integrals::Counts;
 use crate::intermediates::einsum_scratch;
 
@@ -35,7 +34,7 @@ pub(super) struct Plan {
 /// vectors, S₁, and the larger of the work and the regrouping's) and the
 /// walk's (its slabs, its `y` and their contraction); pinned, U or the
 /// largest `y`. Beside them [`class_energy`] takes one `i32` on gpu0 and
-/// one pinned, the eigensolves' flag. Sijrs's is `sc::scratch`'s.
+/// one pinned, the eigensolves' flag. Sijrs's is SC's.
 ///
 /// ```
 /// use fb_mrpt::integrals::Counts;
@@ -64,7 +63,7 @@ pub fn scratch(
     lwork: usize,
 ) -> Result<(usize, usize)> {
     if class == Class::Sijrs {
-        return sc::scratch(class, counts, batch);
+        return Ok(sijrs_scratch(counts, batch));
     }
     let width = match batch {
         Batch::Width(w) => w,
@@ -102,7 +101,7 @@ pub fn class_energies_scratch(
 ) -> Result<(usize, usize)> {
     Class::ALL.iter().try_fold((0, 0), |(d, p), &class| {
         let (cd, cp) = if class == Class::Sijrs {
-            sc::scratch(class, counts, batch)?
+            sijrs_scratch(counts, batch)
         } else {
             let width = match batch {
                 Batch::Width(w) => w,

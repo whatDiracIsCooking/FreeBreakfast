@@ -27,8 +27,6 @@ const THEORIES: [&str; 2] = ["caspt2", "nevpt2"];
 /// and its count. It may only shrink.
 const SITES: &str = "\
 caspt2/adjoint/reverse.rs 2
-caspt2/classes/energy.rs 1
-caspt2/classes/layout.rs 1
 caspt2/classes/metric.rs 1
 caspt2/classes_adjoint/walk.rs 1
 caspt2/classes_adjoint.rs 1
