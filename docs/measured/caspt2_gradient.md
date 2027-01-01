@@ -241,3 +241,71 @@ source, 0.9e-8 to 3.3e-7 (XDW) and 1.0e-8 to 2.8e-7 (RMS), one on an RTX
 3080 (CUDA) 2.4e-7 and 8.0e-8, and all at most 0.56 of 1e-7 along every
 other direction. States 0 and 2 are at most 0.023 of
 1e-7 along every direction.
+
+## The steps at molecule scale
+
+The wall time by stage of the gradient of one root of an average, of one
+XMS state's and of the XMS coupling (#7279), on the system, active space and
+geometry of [`caspt2.md`](caspt2.md)'s energy record: decapentaene
+(`tests/data/decapentaene.xyz`) in cc-pVDZ / cc-pVDZ-JKFIT, 200 AOs and 976
+aux functions, its SA-2 CASSCF at equal weights, CAS(10,10) over
+`active = [31..=37, 42, 46, 47]`, 31 core and 159 virtual orbitals, no
+frozen core, no shift, every tolerance its default. One SCF and CASSCF
+(−385.6483569330 hartree, |g| 5.4e-8) is loaded by every column. Each is
+one run of the release binary with no warm-up, `sync_stages = true`, on one
+RTX 3080 (10 GiB, CUDA 13.0, driver 580.126.20), the card's lock held, at
+44cb6c50e, 2027-01-01; the host an AMD Ryzen 9 5900X, 24 threads.
+
+The columns: `multistate = "none"`, `[gradient] root = 0`; `"xms"`,
+`root = 0`; `"xms"`, `[nac] states = [0, 1]` without `pieces`, the fold.
+
+**It does not fit the card's default cap.** With no row of B or of Γ kept
+on the card the plan is past the 4.93 GiB that the margin leaves, so each
+column has `[resources] device_cap_mib = 8000`, and all three fit:
+
+| | State-specific, root 0 | XMS, state 0 | XMS, ⟨0\|∂1⟩ |
+|---|---|---|---|
+| Least plan, at the default cap, GiB | 5.48, refused | 5.19, refused | 5.33, refused |
+| **Budgeted device peak at 8000 MiB, GiB** | **6.21** | **5.92** | **6.06** |
+| of it `caspt2_response`'s scratch; the rows of B and Γ | 4.35; 0.73 | 4.06; 0.73 | 4.19; 0.73 |
+| Budgeted pinned, MiB | 941 | 941 | 946 |
+| The card's used memory, `nvidia-smi` every 200 ms, 464 MiB idle, MiB | 7702 | 7404 | 7543 |
+| Load average, 1 minute, before and after | 3.9, 2.9 | 2.7, 1.5 | 7.3, 2.4 |
+
+Each time is the scope's total over the step, in ms, its `timing.json` row,
+and after the semicolon the part of it the host waited in a sync:
+
+| Stage | State-specific, root 0 | XMS, state 0 | XMS, ⟨0\|∂1⟩ |
+|---|---|---|---|
+| `point`: h, B over every pair, F, H̃ | 453; 380 | 450; 380 | 451; 380 |
+| `state`, `states`: E2, or E\[W\], forward | 35908; 3614 | 80376; 8594 | 85093; 8597 |
+| `state adjoint`, `states adjoint`: its bars, λ's solves among them | 6321; 1509 | 70691; 9738 | 86216; 10848 |
+| `inactive multipliers`: z^c and Φ | 402; 372 | 409; 381 | 411; 383 |
+| `orbital source`, after z^c | 269; 240 | 175; 148 | 178; 151 |
+| `right-hand side` | 169; 163 | 175; 168 | 330; 317 |
+| `Z-vector` | 3228; 2947 | 3254; 2982 | 3367; 3081 |
+| `gate` | 964; 867 | 946; 869 | |
+| **`caspt2_response`'s run** | **47975** | **156659** | **176746** |
+| `df_gradient`'s run, the derivative pass | 1244 | 1241 | 1241 |
+| `one_electron_gradient`'s run | 89 | 83 | |
+| `gradient`'s or `nac`'s run | 2 | 2 | 109 |
+| **The four steps, three of a coupling** | **49310** | **157986** | **178096** |
+
+- **The state's forward and its adjoint are the step**: 88 % of
+  `caspt2_response` state-specific, 96 % of it XMS and 97 % of the coupling.
+  The Z-vector, 16 products (17 in the fold), is 7 % and 2 %, and the
+  derivative pass 1.2 s in each.
+- **Most of it is not spent waiting for the card**: the host waits in a sync
+  for 10.3 s of the state-specific 48.0 s, 23.3 s of XMS's 156.7 s and 24.3 s
+  of the coupling's 176.7 s. What the rest is has not been measured (#7822).
+- **XMS's adjoint is 11 times one root's**, its forward 2.2 times: unshifted,
+  a state on its own has λ = 0 and no second solve, and each rotated state of
+  E\[W\] has one. The scopes do not divide the adjoint further, so how much
+  of the 70.7 s is the two solves is not measured.
+- **The fold has no gate**, so the coupling's column has no such row.
+- The coupling was run twice. The first run, 176.5 s of `caspt2_response`,
+  had another tree's eight-job build beside its last minute, in the
+  adjoint; the table is the second's, begun as that build ended. First
+  and second, the forwards are 81.4 and 85.1 s and the adjoints 89.5 and
+  86.2 s, and the components of the two couplings agree in size to 3.1e-13
+  bohr⁻¹.

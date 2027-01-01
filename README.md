@@ -13,9 +13,10 @@ As of December 2026, FreeBreakfast is strictly for research and hobbyist purpose
 
 It runs RHF and ROHF, MP2, CCSD and EOM-CCSD, CASCI, RASCI, CASSCF
 (state-specific, state-averaged and dynamically weighted) and RASSCF
-(state-specific, state-averaged and dynamically weighted) and SC/PC NEVPT2
-and QD-NEVPT2, with analytic nuclear gradients, Hessians and nonadiabatic
-couplings for most of them, over density fitting on one or more GPUs.
+(state-specific, state-averaged and dynamically weighted), SC/PC NEVPT2
+and QD-NEVPT2, and CASPT2 and RASPT2 (state-specific, XMS, XDW and RMS),
+with analytic nuclear gradients, Hessians and nonadiabatic couplings for
+most of them, over density fitting on one or more GPUs.
 [`examples.md`](docs/examples.md) lists every calculation with its
 runnable config under `examples/`.
 
