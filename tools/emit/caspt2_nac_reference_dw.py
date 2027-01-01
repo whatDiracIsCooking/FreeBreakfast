@@ -8,6 +8,7 @@ a case (`CASES`), every pair of its three states:
 - `h2co_skew_ccpvdz_sa3_dw_xms`: XMS over the skew H2CO's SA-3 CAS(4,3) at
   `dynamic_weights_beta = 3`, cc-pVDZ over cc-pVDZ-JKFIT;
 - `h2co_skew_ccpvdz_sa3_xdw`: its XDW at `zeta = 50`, equal weights;
+- `h2co_skew_ccpvdz_sa3_dw_xdw`: that XDW at `dynamic_weights_beta = 3`;
 - `h2co_skew_ccpvdz_sa3_rms`: its RMS at equal weights;
 - `h2o_skew_cation_ccpvdz_sa3_xms`: XMS over the skew water cation's SA-3
   CAS(5,4) of doublets, cc-pVDZ over cc-pVDZ-JKFIT, at equal weights.
@@ -26,8 +27,9 @@ set alone:
 - **Under dynamic weights** each point's weights are its own converged
   ones, so both derivatives carry the weights' response.
 - **XDW's and RMS's U is XMS's**: the three share the average's Fock, so
-  the two files' `rotation_coupling` is the first set's within the bars;
-  H_eff, each rotated state over its own Fock, is not.
+  `xdw`'s and `rms`'s `rotation_coupling` is the first set's within the
+  bars and `dw_xdw`'s is `dw_xms`'s; H_eff, each rotated state over its own
+  Fock, is not.
 - **The doublets' first state couples to neither other.** A triatomic is
   planar at every displacement and that state is of the other reflection,
   so its two pairs are zero and the pair (1, 2) is the case's.
@@ -112,6 +114,11 @@ def h2co(suffix: str, casscf: str, caspt2: str) -> dict:
 CASES = [
     h2co("dw_xms", "dynamic_weights_beta = 3.0\n", 'multistate = "xms"\n'),
     h2co("xdw", "", 'multistate = "xdw"\nzeta = 50.0\n'),
+    h2co(
+        "dw_xdw",
+        "dynamic_weights_beta = 3.0\n",
+        'multistate = "xdw"\nzeta = 50.0\n',
+    ),
     h2co("rms", "", 'multistate = "rms"\n'),
     {
         "name": "h2o_skew_cation_ccpvdz_sa3_xms",
