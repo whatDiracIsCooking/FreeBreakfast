@@ -90,7 +90,7 @@ pub(crate) fn sijrs<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (step, (device, pinned)) = plan(counts, width);
     if device_len < device || host_len < pinned {
         return Err(Error::config(format!(
-            "nevpt2 Sijrs: its scratch is {device_len} doubles and its host end {host_len}, under \
+            "class Sijrs: its scratch is {device_len} doubles and its host end {host_len}, under \
              the {device} and {pinned} it takes"
         )));
     }
@@ -106,12 +106,12 @@ pub(crate) fn sijrs<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             .iter()
             .flat_map(move |&ea| e_virt.iter().map(move |&eb| ea + eb - ei))
     });
-    let mut end = fb_mcscf::home(host, "nevpt2 SC's");
+    let mut end = fb_mcscf::home(host, "class Sijrs");
     for (to, v) in end[..w.len()].iter_mut().zip(values) {
         *to = v;
     }
     *host = Some(turn_read!(gpu.stream().upload(&mut w, end)?)?);
-    let mut end = fb_mcscf::home(host, "nevpt2 SC's");
+    let mut end = fb_mcscf::home(host, "class Sijrs");
     for (to, &v) in end[..eps.len()].iter_mut().zip(e_core) {
         *to = v;
     }
@@ -125,7 +125,7 @@ pub(crate) fn sijrs<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         // Not `blas_extent`, whose refusal is `Unsupported`.
         let k = i32::try_from(len).map_err(|_| {
             Error::config(format!(
-                "nevpt2 Sijrs: a slab of {len} is past the BLAS's 32-bit dispatch"
+                "class Sijrs: a slab of {len} is past the BLAS's 32-bit dispatch"
             ))
         })?;
         let mut g = part_mut(&mut slab_buf, 0, len);
@@ -172,7 +172,7 @@ pub(crate) fn sijrs<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         )?;
         b0 = b1;
     }
-    let end = fb_mcscf::home(host, "nevpt2 SC's");
+    let end = fb_mcscf::home(host, "class Sijrs");
     let end = turn_read!(gpu.stream().download(end, &part(&acc, 0, 2))?)?;
     let sums = (end[0], end[1]);
     *host = Some(end);
@@ -189,7 +189,7 @@ fn fit(counts: &Counts, device_len: usize, host_len: usize) -> Result<usize> {
     fits.ok_or_else(|| {
         let (_, least) = plan(counts, 1);
         Error::config(format!(
-            "nevpt2 Sijrs: a batch of one row takes {} doubles of scratch and {} of its host end, \
+            "class Sijrs: a batch of one row takes {} doubles of scratch and {} of its host end, \
              and the budget holds {device_len} and {host_len}",
             least.0, least.1
         ))

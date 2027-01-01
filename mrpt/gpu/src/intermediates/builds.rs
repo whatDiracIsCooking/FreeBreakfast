@@ -86,7 +86,7 @@ pub fn make_transition(
 ) -> Status {
     if which == A25 {
         return Err(Error::config(format!(
-            "nevpt2 A25: Si's one-body block has no transition form (overlap {overlap})"
+            "A25: Si's one-body block has no transition form (overlap {overlap})"
         )));
     }
     let at = Reads { inputs, built };
@@ -116,7 +116,7 @@ pub fn transition_derivative_scratch(chain: &[Intermediate], n_act: usize) -> Re
     chain.iter().try_fold(0, |most, &which| {
         if which == A25 {
             return Err(Error::config(
-                "nevpt2 A25: Si's one-body block has no transition form",
+                "A25: Si's one-body block has no transition form",
             ));
         }
         let mut most = most
@@ -171,7 +171,7 @@ pub fn make_transition_tangent(
     let need = transition_derivative_scratch(chain, n_act)?;
     if scratch.len() < need {
         return Err(Error::config(format!(
-            "nevpt2 transition tangent: its scratch is {} doubles, under the {need} it takes",
+            "transition tangent: its scratch is {} doubles, under the {need} it takes",
             scratch.len()
         )));
     }
@@ -242,7 +242,7 @@ pub fn make_transition_adjoint(
     let need = transition_derivative_scratch(chain, n_act)?;
     if scratch.len() < need {
         return Err(Error::config(format!(
-            "nevpt2 transition adjoint: its scratch is {} doubles, under the {need} it takes",
+            "transition adjoint: its scratch is {} doubles, under the {need} it takes",
             scratch.len()
         )));
     }
@@ -253,7 +253,7 @@ pub fn make_transition_adjoint(
     let read = |which: Intermediate, w: usize, b: Intermediate| {
         chain[..w].iter().position(|&x| x == b).ok_or_else(|| {
             Error::config(format!(
-                "nevpt2 {which:?}: it reads {b:?}, not built before it"
+                "intermediate {which:?}: it reads {b:?}, not built before it"
             ))
         })
     };
@@ -375,7 +375,7 @@ fn build(
     let need = which.scratch(n_act)?;
     if scratch.len() < need {
         return Err(Error::config(format!(
-            "nevpt2 {which:?}: its scratch is {} doubles, under the {need} it takes",
+            "intermediate {which:?}: its scratch is {} doubles, under the {need} it takes",
             scratch.len()
         )));
     }
@@ -429,7 +429,9 @@ fn operand<'p>(
             .iter()
             .find(|(name, _)| *name == b)
             .map(|(_, p)| *p)
-            .ok_or_else(|| Error::config(format!("nevpt2 {which:?}: it reads {b:?}, not given"))),
+            .ok_or_else(|| {
+                Error::config(format!("intermediate {which:?}: it reads {b:?}, not given"))
+            }),
     }
 }
 
@@ -501,7 +503,7 @@ fn diagonal(
     src: Part<'_, f64>,
     out: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    let fail = || Error::config(format!("nevpt2 slice-add {spec}: not one letter twice"));
+    let fail = || Error::config(format!("slice-add {spec}: not one letter twice"));
     let (ins, to) = terms(spec)?;
     let [from] = ins.as_slice() else {
         return Err(fail());

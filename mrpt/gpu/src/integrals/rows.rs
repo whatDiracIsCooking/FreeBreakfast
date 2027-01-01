@@ -153,10 +153,10 @@ impl<'a> LambdaRows<'a> {
         let have = end.as_ref().map_or(0, HostSlice::len);
         if have < len {
             return Err(Error::config(format!(
-                "nevpt2 Λ's host rows: the host end holds {have} doubles, under the {len} of their run"
+                "Λ's host rows: the host end holds {have} doubles, under the {len} of their run"
             )));
         }
-        let down = fb_mcscf::home(end, "nevpt2 Λ's host rows'");
+        let down = fb_mcscf::home(end, "Λ's host rows");
         let down = turn_read!(
             gpu.stream()
                 .download(down, &part(src, (on.start - rows.start) * line, len))?

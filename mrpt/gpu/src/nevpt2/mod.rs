@@ -2,10 +2,12 @@
 //! over the SCF's `EriManager` and its aux set, on gpu0: the port of
 //! `cpp-final:src/nevpt2`, `docs/nevpt2/nevpt2.tex` its derivation.
 //!
-//! Its inputs, integrals, intermediates, functional and inactive
-//! multipliers are the crate's ([`crate::inputs`], [`crate::integrals`],
-//! [`crate::intermediates`], [`crate::functional`], [`crate::zc`]),
-//! CASPT2's too, and its classes [`crate::class`]'s.
+//! What CASPT2 reads too is the crate's top's: the inputs, integrals and
+//! intermediates ([`crate::inputs`], [`crate::integrals`],
+//! [`crate::intermediates`]), the classes and their solve
+//! ([`crate::class`], [`crate::class_solve`]), and for the derivatives
+//! [`crate::functional`], [`crate::zc`], [`crate::lagrangian`] and
+//! [`crate::coupling`].
 //!
 //! - **Strongly contracted NEVPT2** ([`sc`]): a state's eight
 //!   classes and their total, each walked over its slabs in batches,
@@ -100,9 +102,7 @@
 //! - **The coupling's pieces** ([`nac`]): the PT2 transition density
 //!   D^PT2 = Σ T_MN ⟨Ψ⁽¹⁾_M|E_xy|N⟩ over an antisymmetric T, SC's and
 //!   PC's, from the QD walk's kets and the T-weighted transition dm1 and
-//!   dm2, QD states P and Q's coupling matrices W^PQ and T^PQ from
-//!   H_eff, and the coupling d_PQ summed on the host from its derivative
-//!   passes, for the coupling.
+//!   dm2, for the coupling.
 //! - **The Lagrangians** ([`lagrangian`]): the single state's and a QD
 //!   state's in the W form, at fixed and at dynamic weights, the
 //!   functional's adjoints and Φ's summed field by field, the Z-vector's

@@ -111,7 +111,7 @@ fn cut_of(class: Class, d: usize, cut: Cut<'_>, sigma: &[f64]) -> Result<Option<
     }
     if s_max.is_nan() || s_max < 0.0 {
         return Err(Error::numerical(format!(
-            "nevpt2 PC {class:?}: its metric has no positive eigenvalue (the largest is \
+            "class {class:?}: its metric has no positive eigenvalue (the largest is \
              {s_max:e})"
         )));
     }
@@ -123,7 +123,7 @@ fn cut_of(class: Class, d: usize, cut: Cut<'_>, sigma: &[f64]) -> Result<Option<
     let dropped = sigma.iter().take_while(|&&e| e <= threshold).count();
     if dropped == d {
         return Err(Error::numerical(format!(
-            "nevpt2 PC {class:?}: its cut at {threshold:e} drops every mode of its metric"
+            "class {class:?}: its cut at {threshold:e} drops every mode of its metric"
         )));
     }
     Ok(Some(Kept { dropped, norm }))
@@ -164,7 +164,7 @@ where
             self.solve_class_dressed(class, get, d, cut, None, tenants, region, host_u, info)?;
         if solved.lambda.is_empty() {
             return Err(Error::numerical(format!(
-                "nevpt2 PC {class:?}: its metric has no positive eigenvalue (the largest is 0e0)"
+                "class {class:?}: its metric has no positive eigenvalue (the largest is 0e0)"
             )));
         }
         Ok(solved)
@@ -662,7 +662,7 @@ where
         let need = self.gpu.syevd_lwork(order)?;
         if work.len() < need {
             return Err(Error::config(format!(
-                "nevpt2 PC {class:?}: syevd at order {order} takes {need} doubles of work, and \
+                "class {class:?}: syevd at order {order} takes {need} doubles of work, and \
                  its scratch holds {}",
                 work.len()
             )));

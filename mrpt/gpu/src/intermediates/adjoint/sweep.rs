@@ -54,10 +54,9 @@ pub(crate) fn builds_adjoint(
             Op::F3ac => inputs.f3ac,
             Op::Delta => inputs.delta,
             Op::Built(b) => {
-                let j = built
-                    .iter()
-                    .position(|&x| x == b)
-                    .ok_or_else(|| Error::config(format!("nevpt2: {b:?} is read and not built")))?;
+                let j = built.iter().position(|&x| x == b).ok_or_else(|| {
+                    Error::config(format!("intermediate {b:?} is read and not built"))
+                })?;
                 part(&made, offsets[j], lens[j])
             }
         })
@@ -117,7 +116,7 @@ pub(crate) fn builds_adjoint(
                             }
                             _ => {
                                 return Err(Error::config(format!(
-                                    "nevpt2 {which:?}: it reads itself, or what is not built"
+                                    "intermediate {which:?}: it reads itself, or what is not built"
                                 )));
                             }
                         },
@@ -147,9 +146,7 @@ fn gather(add: &str) -> Result<String> {
     let s = |l: &[u8]| String::from_utf8_lossy(l).into_owned();
     match ins.as_slice() {
         [from] => Ok(format!("{}->{}", s(&out), s(from))),
-        _ => Err(Error::config(format!(
-            "nevpt2 slice-add {add}: not one operand"
-        ))),
+        _ => Err(Error::config(format!("slice-add {add}: not one operand"))),
     }
 }
 

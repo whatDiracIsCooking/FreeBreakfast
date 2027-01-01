@@ -104,7 +104,7 @@ where
     let m = ket.u.len() / d.max(1);
     if m == 0 || m > d || ket.u.len() != d * m || ket.g.len() != perturbers * m {
         return Err(Error::config(format!(
-            "nevpt2 PC {class:?}: the ket's U holds {} doubles and its amplitudes {}, not a \
+            "class {class:?}: the ket's U holds {} doubles and its amplitudes {}, not a \
              basis of {d} by some kept modes and {perturbers} perturbers by them",
             ket.u.len(),
             ket.g.len()

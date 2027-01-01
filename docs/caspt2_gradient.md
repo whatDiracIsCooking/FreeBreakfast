@@ -49,7 +49,11 @@ The gradient adds:
 - **`xms_adjoint`** (#7251, #7253) and `xdw::weights_adjoint` (#7256).
 - **`lagrangian`** (#7258, #7262, #7263, #7269, #7271), over the shared
   `fb_mrpt::lagrangian` (#7250).
-- **`nac`** (#7254, #7270, #7273).
+- **`nac`** (#7254, #7270, #7273), over the shared `fb_mrpt::coupling`.
+
+What it reuses is the crate's top's, never `nevpt2`'s
+([`crates/mrpt.md`](crates/mrpt.md), "What the two theories share"),
+but dm3's bar and d^CAS's and d^PT2's combination:
 
 | Piece | What it reuses |
 |---|---|
@@ -59,6 +63,7 @@ The gradient adds:
 | Slab bars onto Λ; the MO blocks' | `integrals::LambdaTarget`, `slab_adjoint`, `mo_blocks_adjoint` |
 | X, A and f̄'s share; z^c; Φ's adjoint | `lagrangian`'s `Tenants::inactive`, in a state's own frame `OwnFocks::inactive`, and `Tenants::phi` with no z^c |
 | The rows, the solve, the gate, q, u and the mix | `Tenants::respond` there, on `Spans::downstream` |
+| W^PQ and T^PQ; D^PT2's weights and S₁; the coupling's sum | `coupling`'s `pair`, `weights` and `s1_of`, `coupling` |
 | d^CAS and d^PT2 | `fb_mcscf::nac`'s combination |
 
 ## The equations

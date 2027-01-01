@@ -989,7 +989,7 @@ fn a_pc_state_with_zeroed_rdms_is_refused_naming_sr_and_the_state() {
     eprintln!("{said}");
     assert_eq!(e.kind, ErrorKind::Numerical, "{said}");
     assert!(
-        said.contains("PC Sr:") && said.contains("state 1"),
+        said.contains("class Sr:") && said.contains("state 1"),
         "the refusal names neither Sr nor state 1: {said}"
     );
     for j in [0, 2] {

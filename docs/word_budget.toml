@@ -20,7 +20,7 @@
 "crates/core.md" = 666
 "crates/integrals.md" = 300
 "crates/mcscf.md" = 200
-"crates/mrpt.md" = 641
+"crates/mrpt.md" = 672
 "crates/mp2.md" = 200
 "crates/scf.md" = 300
 "crates/steps.md" = 200
@@ -48,7 +48,7 @@
 "programming_model.md" = 3100
 "rasscf.md" = 7000
 "rules.md" = 1020
-"rules/caspt2.md" = 4400
+"rules/caspt2.md" = 4616
 "rules/cc.md" = 2600
 "rules/core.md" = 8816
 "rules/devtools.md" = 4660

@@ -53,21 +53,30 @@ edges"). The gradient adds:
   einsum with the output and an operand swapping roles, onto `EnergyBars`
   (`fb_mrpt::inputs`, a bar a field of `EnergyInputs`) and Λ; SC-QD's and
   PC-QD's couplings backwards at H̄ = W.
-- **`integrals`' adjoints** (#3312): h2e's, each slab's and the MO
-  blocks', each adding onto Λ.
-- **`adjoint`** (#3323, #3432, #3433): the functional E(h, B, c) and its
+- **`adjoint`** (#3323, #3432): the functional E(h, B, c) and its
   builders (#3323), their reverse pass (#3432); **`qd_adjoint`** (#3328),
-  E[W]'s. Its shape and the orbital source term (#3433) are
-  `fb_mrpt::functional`.
-- **`fb_mrpt::zc`** (#3315): z^c and Φ = ⟨z^c, f⟩'s adjoint.
+  E[W]'s.
 - **`lagrangian`** (#3326, #3507, #3508, #3329, #3532, #3533, #3331): the Lagrangians, their
   Z-vectors and the symmetry gate, at fixed and dynamic weights.
-- **`nac`** (#3317, #3332, #3569, #3570, #3336): the PT2 transition
-  density and the coupling's three functionals, h_PQ (#3332), d^CAS and
-  d^PT2 (#3569).
+- **`nac`** (#3317): the PT2 transition density, SC's and PC's.
 - **`qd`'s `state_overlaps`**: the QD states' overlap across a step.
 
-What it reads of other crates and modules: `fb_ci::rdm`'s adjoints of
+What it reads of the crate's top, which CASPT2's gradient reads too and
+which never names `nevpt2` ([`crates/mrpt.md`](crates/mrpt.md), "What
+the two theories share"):
+
+- **`integrals`' adjoints** (#3312): h2e's, each slab's and the MO
+  blocks', each adding onto Λ; **`intermediates`'** and
+  **`class_solve`'s**, the RDM-only blocks' and the metric's.
+- **`functional`**: the functional's shape, the orbital source term
+  (#3433) and dm3's traces backwards.
+- **`zc`** (#3315): z^c and Φ = ⟨z^c, f⟩'s adjoint.
+- **`lagrangian`**: what follows a functional's adjoint, from z^c to the
+  Z-vector and the gate.
+- **`coupling`** (#3336, #3570): W^PQ and T^PQ, and the sum of the
+  coupling's three functionals, h_PQ (#3332), d^CAS and d^PT2 (#3569).
+
+What it reads of other crates: `fb_ci::rdm`'s adjoints of
 `rdm3` (#3311) and `trans_rdm3` (#3313); `fb_mcscf::zvector`'s block
 solve; `fb_mcscf::gradient`'s Lagrangian with a caller's extra MO adjoint
 (#3316) and a symmetric combination of transition functionals over pairs

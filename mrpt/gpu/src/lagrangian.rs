@@ -234,8 +234,8 @@ impl Tenants<'_> {
             .overlaps
             .as_mut()
             .expect("the tenants are the QD layout, Spans::qd's");
-        let ni = blas_extent("nevpt2 QD Lagrangian: the roots", n)?;
-        let di = blas_extent("nevpt2 QD Lagrangian: n_det", dim)?;
+        let ni = blas_extent(&format!("{} Lagrangian: the roots", self.method), n)?;
+        let di = blas_extent(&format!("{} Lagrangian: n_det", self.method), dim)?;
         let gpu = held.gpu(GPU0);
         gpu.gemm(
             OP_T,
@@ -252,7 +252,7 @@ impl Tenants<'_> {
             overlaps,
             ni,
         )?;
-        let end = home(&mut self.host, "nevpt2 QD Lagrangian's");
+        let end = home(&mut self.host, "Lagrangian");
         let end = turn_read!(gpu.stream().download(end, &part(overlaps, 0, n * n))?)?;
         let got = end[..n * n].to_vec();
         self.host = Some(end);
@@ -269,10 +269,10 @@ impl Tenants<'_> {
         z_o: &[f64],
     ) -> Result<Vec<f64>> {
         let (n, count) = (self.roots, self.count);
-        let ni = blas_extent("nevpt2 QD Lagrangian: the roots", n)?;
-        let ci = blas_extent("nevpt2 QD Lagrangian: the pairs", count)?;
+        let ni = blas_extent(&format!("{} Lagrangian: the roots", self.method), n)?;
+        let ci = blas_extent(&format!("{} Lagrangian: the pairs", self.method), count)?;
         let gpu = held.gpu(GPU0);
-        let mut end = home(&mut self.host, "nevpt2 QD Lagrangian's");
+        let mut end = home(&mut self.host, "Lagrangian");
         end[..count].copy_from_slice(z_o);
         end = turn_read!(gpu.stream().upload(&mut self.packed, end)?)?;
         let overlaps = self

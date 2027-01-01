@@ -98,9 +98,8 @@ pub(crate) fn without_overlap(
         }
         I::Hdm2 => {
             // Not `blas_extent`, whose refusal is `Unsupported`.
-            let n2 = i32::try_from(n * n).map_err(|_| {
-                Error::config("nevpt2 Hdm2: n_act² is past the BLAS's 32-bit dispatch")
-            })?;
+            let n2 = i32::try_from(n * n)
+                .map_err(|_| Error::config("Hdm2: n_act² is past the BLAS's 32-bit dispatch"))?;
             let n4 = n.pow(4);
             let mut outer = part_mut(scratch, 0, n4);
             // outer[i, j, k, l] = δ_ij δ_kl.

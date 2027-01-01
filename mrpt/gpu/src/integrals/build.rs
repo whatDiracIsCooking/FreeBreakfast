@@ -356,7 +356,7 @@ fn build(
     let dispatch = |what: &str, extent: usize| {
         i32::try_from(extent).map_err(|_| {
             Error::config(format!(
-                "nevpt2 slab: its gemm's {what} {extent} is past the BLAS's 32-bit dispatch"
+                "slab: its gemm's {what} {extent} is past the BLAS's 32-bit dispatch"
             ))
         })
     };

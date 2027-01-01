@@ -287,7 +287,7 @@ impl GateSpans {
         let dev = |span| scratch.device(GPU0, span);
         let own = self.active.map(|a| a.carve(scratch));
         let active = own.or(lent).expect(
-            "nevpt2 Lagrangian: the streamed layout's gate is lent its active-space scratch \
+            "the streamed layout's gate is lent its active-space scratch \
              (Spans::carve_lent)",
         );
         Gate {
@@ -592,7 +592,7 @@ impl<R: DeviceSliceMut<f64>> FockPoint<'_, '_, '_, R> {
             generalized: part_mut(generalized, 0, m * m),
             gradient: part_mut(gradient, 0, count),
         };
-        let host = home(end, "nevpt2 gate's");
+        let host = home(end, "symmetry gate");
         let (_, host) = fock::build(
             manager,
             (dims, basis),
@@ -661,7 +661,7 @@ impl Gate<'_> {
         // A down; Z up; z up, Θ folded in: z_r += Θ_sr c_s, z_s −= Θ_sr c_r.
         let gpu = held.gpu(GPU0);
         let stream = gpu.stream();
-        let mut up = home(&mut fock.end, "nevpt2 gate's");
+        let mut up = home(&mut fock.end, "symmetry gate");
         if let Source::Device(a) = &a {
             up = turn_read!(stream.download(up, a)?)?;
             a_host.copy_from_slice(&up[..mm]);

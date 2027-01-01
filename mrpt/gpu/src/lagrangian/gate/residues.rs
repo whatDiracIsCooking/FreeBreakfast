@@ -146,7 +146,7 @@ pub(super) fn derivative_fock<R: DeviceSliceMut<f64>>(
         let blas = |what: &str, extent: usize| {
             i32::try_from(extent).map_err(|_| {
                 Error::config(format!(
-                    "nevpt2 gate: {what} of {extent} is past the BLAS's 32-bit dispatch"
+                    "symmetry gate: {what} of {extent} is past the BLAS's 32-bit dispatch"
                 ))
             })
         };

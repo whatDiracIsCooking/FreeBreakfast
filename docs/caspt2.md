@@ -24,8 +24,8 @@ holds, and the issue's PR amends the page if the code proves it wrong.
 
 | Question | Decision | Why |
 |---|---|---|
-| Which crate | A module of `fb-mrpt`, `fb_mrpt::caspt2` (`mrpt/gpu/src/caspt2/`), safe Rust: it launches no kernel of its own. The RDMs are `fb-ci`'s (`fb_ci::rdm`); the permute, the pairwise contraction and the denominator divide are `fb-recipes`' | The link footprint, `unsafe` status and dependents of `fb_mrpt::nevpt2`, whose integrals and metrics it reads, so no crate boundary has a reason ([`testing.md`](testing.md), "Selection: the workspace graph is the selection graph") |
-| What it reuses | `fb_mrpt::integrals` (B's MO blocks, the external slabs), PC-NEVPT2's class metrics S, its one-body S₁ and its right-hand sides b_t, and its class solve with K replaced, each under its own name; nothing copied | A class's internally contracted span is PC-NEVPT2's, so its metric and ⟨Ω\|H\|0⟩ are too; only H0 differs ("The classes") |
+| Which crate | A module of `fb-mrpt`, `fb_mrpt::caspt2` (`mrpt/gpu/src/caspt2/`), safe Rust: it launches no kernel of its own. The RDMs are `fb-ci`'s (`fb_ci::rdm`); the permute, the pairwise contraction and the denominator divide are `fb-recipes`' | The link footprint, `unsafe` status and dependents of `fb_mrpt::nevpt2`, with which it shares the crate's top, so no crate boundary has a reason ([`testing.md`](testing.md), "Selection: the workspace graph is the selection graph") |
+| What it reuses | The crate's top: `integrals` (B's MO blocks, the external slabs), and `class_solve`'s class metrics S, one-body S₁, right-hand sides b_t and solve, at a K of its own; nothing copied | A class's internally contracted span is PC-NEVPT2's, so its metric and ⟨Ω\|H\|0⟩ are too; only H0 differs ("The classes") |
 | Which ERI | Density fitting alone, the SCF's `EriManager` and its aux set; `[eri] mode = "conventional"` refused when the config is read | Every correlated method uses the ERI of the preceding SCF ([`mp2.md`](mp2.md), "The energy") |
 | Where it runs | gpu0, the manager's J/K calls and transforms aside; not split | The amplitudes are resident on one card ("Where it runs and what it holds") |
 | Which contraction | Fully internally contracted, single-state single-reference: each state, each rotated state in the multistate forms, has its own first-order space | The standard CASPT2 (Andersson, Malmqvist, Roos), and the one OpenMolcas computes, the outside comparison's |
@@ -74,8 +74,10 @@ What it reads of other crates and modules:
 - **`fb-ci`'s `rdm`**: `trans_rdm3`, of a root with itself for dm1 to
   dm3 and of two for the multistate couplings' transition RDMs; and
   `rdm4_f`, the contracted 4-RDM.
-- **`fb_mrpt::nevpt2`**: `integrals`, and `pc`'s metrics, one-body
-  blocks, right-hand sides and solve.
+- **The crate's top**, never `nevpt2`
+  ([`crates/mrpt.md`](crates/mrpt.md), "What the two theories share"):
+  `class`, `inputs`, `integrals`, `intermediates`, and `class_solve`'s
+  metrics, one-body blocks, right-hand sides, solve, coupling and `heff`.
 - **`fb_mcscf::ras`**: over a RAS reference its `Spec`, whose subspaces
   F̂′ zeroes between and whose space the RDMs run over.
 - **`fb-recipes`**: `einsum`'s `permute` and `contract`, and `divide_t1`.
@@ -106,7 +108,7 @@ frozen core's f_ii included; its active part is E0^act.
 
 **The RDMs** are products of generators, row-major over the active
 orbitals: dm1[p,q] = ⟨E_pq⟩, dm2[p,q,r,s] = ⟨E_pq E_rs⟩ and
-dm3[p,…,u] = ⟨E_pq E_rs E_tu⟩, `nevpt2`'s and `make_dm123`'s raw forms.
+dm3[p,…,u] = ⟨E_pq E_rs E_tu⟩, `EnergyInputs`' and `make_dm123`'s raw forms.
 **The f-contracted RDMs** take the active Fock as a last operator,
 F = Σ_wx f_wx E_wx over the active orbitals:
 

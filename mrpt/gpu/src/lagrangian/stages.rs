@@ -326,13 +326,10 @@ where
         zc::add_seed_source(gpu, f, &seed.fock, &seed.bar, a, z)?;
     }
     let stream = gpu.stream();
-    let end = home(host, "nevpt2 QD Lagrangian's");
+    let end = home(host, "Lagrangian");
     let mut end = turn_read!(stream.download(end, &part(a, 0, mm))?)?;
-    let multipliers =
-        zc::multipliers(f, &end[..mm], terms.epsilon, inactive).map_err(|e| match terms.seed {
-            Some(_) => e.with_context(format!("{method} Lagrangian")),
-            None => e,
-        })?;
+    let multipliers = zc::multipliers(f, &end[..mm], terms.epsilon, inactive)
+        .map_err(|e| e.with_context(format!("{method} Lagrangian")))?;
     end[..mm].copy_from_slice(inactive);
     *host = Some(turn_read!(stream.upload(z, end)?)?);
     if let Some(seed) = &terms.seed {
@@ -358,7 +355,7 @@ impl Beside<'_, '_> {
         let (dim, len) = (self.dim, b_c.len());
         let (n, y_at) = (len / dim, column * dim);
         let stream = gpu.stream();
-        let end = home(self.host, "nevpt2 QD Lagrangian's");
+        let end = home(self.host, "Lagrangian");
         let end = turn_read!(stream.download(end, &part(self.y, y_at, len))?)?;
         b_c.copy_from_slice(&end[..len]);
         let scale = fb_core::primitives::max_abs(b_c);
@@ -440,7 +437,7 @@ impl Beside<'_, '_> {
         let (f, count) = (self.f, self.count);
         let (m, nc) = (f.n_mo(), f.frozen + f.counts.core);
         Pairs::new(m, nc, f.counts.act)?.pack(gpu, self.a, self.packed)?;
-        let end = home(self.host, "nevpt2 QD Lagrangian's");
+        let end = home(self.host, "Lagrangian");
         let end = turn_read!(gpu.stream().download(end, &part(self.packed, 0, count))?)?;
         for (b, a) in b_o.iter_mut().zip(&end[..count]) {
             *b += a;
@@ -502,7 +499,7 @@ impl Beside<'_, '_> {
                 // diag(H₀) over the full layout, the CI rows' preconditioner.
                 let gpu = held.gpu(GPU0);
                 relaxed.ci_diagonal(gpu, &mut part_mut(h0, 0, dim))?;
-                let end = home(self.host, "nevpt2 QD Lagrangian's");
+                let end = home(self.host, "Lagrangian");
                 let end = turn_read!(gpu.stream().download(end, &part(h0, 0, dim))?)?;
                 let ci_diagonal = end[..dim].to_vec();
                 *self.host = Some(end);

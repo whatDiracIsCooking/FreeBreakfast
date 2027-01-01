@@ -49,7 +49,7 @@ where
         src: &impl DeviceSlice<f64>,
         f: impl FnOnce(&[f64]) -> R,
     ) -> Result<R> {
-        let end = fb_mcscf::home(self.host, "nevpt2 PC's");
+        let end = fb_mcscf::home(self.host, "class solve");
         let end = turn_read!(self.gpu.stream().download(end, src)?)?;
         let out = f(&end[..src.len()]);
         *self.host = Some(end);
@@ -66,8 +66,8 @@ where
         src: &impl DeviceSlice<f64>,
         info: &impl DeviceSlice<i32>,
     ) -> Result<Vec<f64>> {
-        let end = fb_mcscf::home(self.host, "nevpt2 PC's");
-        let flag = fb_mcscf::home(self.host_info, "nevpt2 PC's flag");
+        let end = fb_mcscf::home(self.host, "class solve");
+        let flag = fb_mcscf::home(self.host_info, "class solve's flag");
         let on = self.gpu.stream();
         let read = on
             .download(end, src)?
@@ -78,7 +78,7 @@ where
         *self.host_info = Some(flag);
         if failed != 0 {
             return Err(Error::numerical(format!(
-                "nevpt2 PC {class:?}: the syevd of its {what} returned flag {failed}"
+                "class {class:?}: the syevd of its {what} returned flag {failed}"
             )));
         }
         Ok(values)
@@ -91,7 +91,7 @@ where
         dst: &mut impl DeviceSliceMut<f64>,
         values: impl Iterator<Item = f64>,
     ) -> Status {
-        let mut end = fb_mcscf::home(self.host, "nevpt2 PC's");
+        let mut end = fb_mcscf::home(self.host, "class solve");
         for (to, v) in end[..dst.len()].iter_mut().zip(values) {
             *to = v;
         }

@@ -115,7 +115,7 @@ pub(crate) fn fit(
     fits.ok_or_else(|| {
         let least = plan(class, counts, 1, lwork, bras).map_or((0, 0), |p| (p.device, p.pinned));
         Error::config(format!(
-            "nevpt2 PC {class:?}: a batch of one row takes {} doubles of scratch and {} of its \
+            "class {class:?}: a batch of one row takes {} doubles of scratch and {} of its \
              host end, and the budget holds {} and {}",
             least.0, least.1, room.0, room.1
         ))
@@ -148,7 +148,7 @@ pub(crate) fn step<H: HostSliceMut<f64>>(
     let plan = plan(class, counts, width, lwork, bras)?;
     if scratch.len() < plan.device || host_len < plan.pinned {
         return Err(Error::config(format!(
-            "nevpt2 PC {class:?}: its scratch is {} doubles and its host end {}, under the {} and \
+            "class {class:?}: its scratch is {} doubles and its host end {}, under the {} and \
              {} it takes",
             scratch.len(),
             host_len,

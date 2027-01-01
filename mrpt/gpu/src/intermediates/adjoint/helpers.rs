@@ -9,7 +9,7 @@ pub(crate) fn dispatch(what: &str, extent: usize) -> Result<i32> {
     // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
     i32::try_from(extent).map_err(|_| {
         Error::config(format!(
-            "nevpt2 SC reverse: {what} of {extent} is past the BLAS's 32-bit dispatch"
+            "intermediates backwards: {what} of {extent} is past the BLAS's 32-bit dispatch"
         ))
     })
 }

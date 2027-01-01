@@ -99,14 +99,14 @@ impl Poles {
         let (den, g) = self.nearest;
         if den.is_nan() || den.abs() <= floor {
             return Err(Error::numerical(format!(
-                "nevpt2 PC {class:?}: a denominator λ + Δ = {den:.3e} is at round-off (at most \
+                "class {class:?}: a denominator λ + Δ = {den:.3e} is at round-off (at most \
                  {floor:.3e}, 100 ε √d of its largest), amplitude {g:.3e}"
             )));
         }
         let (den, g) = self.strongest;
         if g.is_nan() || g.abs() > 1.0 {
             return Err(Error::numerical(format!(
-                "nevpt2 PC {class:?}: an intruder, amplitude y / (λ + Δ) = {g:.3e} at λ + Δ = \
+                "class {class:?}: an intruder, amplitude y / (λ + Δ) = {g:.3e} at λ + Δ = \
                  {den:.3e}, beyond 1"
             )));
         }

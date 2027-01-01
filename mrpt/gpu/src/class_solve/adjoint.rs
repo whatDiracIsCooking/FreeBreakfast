@@ -165,11 +165,10 @@ impl MetricBack<'_, '_> {
     /// an intermediate not built.
     fn at(&self, built: &[Intermediate], which: Intermediate) -> Result<usize> {
         let class = self.class;
-        built.iter().position(|&b| b == which).ok_or_else(|| {
-            Error::config(format!(
-                "nevpt2 PC {class:?}: it reads {which:?}, not built"
-            ))
-        })
+        built
+            .iter()
+            .position(|&b| b == which)
+            .ok_or_else(|| Error::config(format!("class {class:?}: it reads {which:?}, not built")))
     }
 
     /// Sr's bars: S̄ through the metric's einsum onto dm3's, S̄₁ through

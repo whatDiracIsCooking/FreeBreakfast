@@ -516,7 +516,7 @@ where
             info,
         )
         .map_err(|e| {
-            e.with_context("nevpt2::pc_effective_hamiltonian: state 1")
+            e.with_context("class_solve::coupling: state 1")
                 .with_context("caspt2 couplings")
         })?
         .energy;
