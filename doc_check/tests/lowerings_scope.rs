@@ -5,11 +5,11 @@
 //! ends.
 //!
 //! The scan is by a file's text and over-approximates: a file under
-//! `steps/src/steps` whose code names `fb_mrpt::nevpt2` or
-//! `fb_mrpt::caspt2` calls `Lowerings::scope()` in each `fn mem_budget`
-//! and `fn compute` it defines. A guard held by a step that lowers
-//! nothing drops an empty table. A file the rule should not reach is in
-//! [`EXCEPTIONS`] with its reason, never let through by a looser pattern.
+//! `steps/src/steps` whose code names a path of `fb_mrpt` calls
+//! `Lowerings::scope()` in each `fn mem_budget` and `fn compute` it
+//! defines. A guard held by a step that lowers nothing drops an empty
+//! table. A file the rule should not reach is in [`EXCEPTIONS`] with its
+//! reason, never let through by a looser pattern.
 //!
 //! A file's code alone is scanned, comments and strings blanked and its
 //! `#[cfg(test)]` modules cut. Tier 3: it reads files and nothing else.
@@ -22,7 +22,7 @@ use fb_doc_check::{code_only, fn_items, line_of, test_modules, workspace_sources
 const STEPS: &str = "steps/src/steps";
 
 /// What a file names that reaches the einsum.
-const REACHES: &[&str] = &["fb_mrpt::nevpt2", "fb_mrpt::caspt2"];
+const REACHES: &str = "fb_mrpt::";
 
 /// The functions of a step that hold the scope.
 const HOLDERS: &[&str] = &["mem_budget", "compute"];
@@ -63,14 +63,14 @@ fn failures(files: &[(String, String)], exceptions: &[(&str, &str)]) -> Vec<Stri
                 .collect();
             code.replace_range(s..e, &blank);
         }
-        let Some(reach) = REACHES.iter().find(|r| code.contains(**r)) else {
+        if !code.contains(REACHES) {
             continue;
-        };
+        }
         for f in fn_items(&code) {
             let Some((from, to)) = f.body else { continue };
             if HOLDERS.contains(&f.name) && !code[from..to].contains(SCOPE) {
                 out.push(format!(
-                    "{path}:{}: `{}` holds no `{SCOPE}` in a file naming `{reach}`: a step \
+                    "{path}:{}: `{}` holds no `{SCOPE}` in a file naming `{REACHES}`: a step \
                      reaching the einsum holds one through its `mem_budget` and its body \
                      (docs/memory.md, \"The budget\")",
                     line_of(&code, f.at),
@@ -99,9 +99,10 @@ fn every_step_reaching_the_einsum_holds_a_lowerings_scope() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// The check fails a planted step that names `fb_mrpt::caspt2`, defines
-/// `compute` and holds no scope, and passes it with the scope held, under
-/// an exception, in a test module, or naming neither method.
+/// The check fails a planted step that names a path of `fb_mrpt`, a
+/// theory's or a shared module's, defines `compute` and holds no scope,
+/// and passes it with the scope held, under an exception, in a test
+/// module, or naming nothing of `fb_mrpt`.
 #[test]
 fn a_planted_step_holding_no_scope_fails() {
     let path = "steps/src/steps/x.rs".to_owned();
@@ -117,6 +118,8 @@ fn a_planted_step_holding_no_scope_fails() {
     assert!(got[0].contains("x.rs:5: `compute` holds no"), "{got:?}");
     let commented = step("fb_mrpt::nevpt2", "    // Lowerings::scope()\n");
     assert_eq!(failures(&[(path.clone(), commented)], &[]).len(), 1);
+    let shared = step("fb_mrpt::intermediates", "");
+    assert_eq!(failures(&[(path.clone(), shared)], &[]).len(), 1);
     let held = step("fb_mrpt::caspt2", "    let _l = Lowerings::scope();\n");
     assert_eq!(failures(&[(path.clone(), held)], &[]), [] as [String; 0]);
     let listed = [("steps/src/steps/x.rs", "planted")];
