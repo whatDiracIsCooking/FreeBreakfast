@@ -1,7 +1,8 @@
 //! `[nac]` beside `[caspt2] multistate = "xms"` on a card (tier 4,
 //! `docs/caspt2_gradient.md`, "The coupling", "Steps"), from the config on
 //! skewed H₂CO (cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,3), three roots at equal
-//! weights) at the real shift of 0.2. The solves' own numbers are
+//! weights) at the real shift of 0.2, and on the skew water cation's three
+//! lowest doublets (cc-pVDZ, CAS(5,4), "Open shells"). The solves' own numbers are
 //! `fb-mrpt`'s (`mrpt/gpu/tests/device/caspt2_nac_fold_device.rs`, the two
 //! close roots' among them); these hold what the steps hand one another and
 //! the files.
@@ -27,7 +28,8 @@ use fb_steps::{
 };
 use serde_json::Value;
 
-use super::caspt2_gradient_device::{RESPONSE_FILES, hold, reference};
+use super::caspt2_doublet_gradient_device as doublet;
+use super::caspt2_gradient_device::{RESPONSE_FILES, document, hold, reference};
 use crate::common;
 
 const CASE: &str = "h2co_skew_ccpvdz_sa3";
@@ -78,14 +80,6 @@ fn doubles(value: &Value) -> Vec<f64> {
     }
 }
 
-/// The committed differences of H_eff and U.
-fn differences() -> Value {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../mrpt/gpu/tests/data/caspt2_nac")
-        .join(format!("{CASE}.json"));
-    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
-}
-
 /// `got` against `want` at `bars`, the module's.
 fn hold_piece(what: &str, got: &[f64], want: &[f64], bars: &[f64]) {
     assert_eq!((got.len(), bars.len()), (want.len(), want.len()), "{what}");
@@ -99,15 +93,20 @@ fn hold_piece(what: &str, got: &[f64], want: &[f64], bars: &[f64]) {
     }
 }
 
-/// The pair `states`' pieces apart: h_PQ and d^XMS against the committed
-/// differences at the sign of the two states' eigenvectors against the
-/// reference's, each solve at or under its tolerance.
+/// The pair `states`' pieces apart on [`CASE`], [`are_the_differences`].
 fn pieces_hold(states: [usize; 2]) {
     let ran = coupling(states, "pieces = true\n");
-    let (reference, [p, q]) = (differences(), states);
+    are_the_differences(&ran, &document(&format!("caspt2_nac/{CASE}")), states);
+}
+
+/// `ran`'s pieces of the pair `[p, q]`: h_PQ and d^XMS against
+/// `reference`'s differences at the sign of the two states' eigenvectors
+/// against its own, each solve at or under its tolerance, and H_eff's
+/// eigenvalues its energies.
+fn are_the_differences(ran: &Run, reference: &Value, [p, q]: [usize; 2]) {
     let (theirs, n) = (doubles(&reference["vectors"]), 3);
     let r = |i: usize, k: usize| theirs[i * n + k];
-    of(&ran, |_, record| {
+    of(ran, |_, record| {
         let ours = record.eigenvectors();
         // A rotated state's own sign enters each term twice.
         let phase: f64 = (0..n)
@@ -128,7 +127,9 @@ fn pieces_hold(states: [usize; 2]) {
         );
         hold_piece(&format!("h_{p}{q}"), pieces[0], &want, &bars);
 
-        let (mut want, mut bars) = ([0.0; 12], [0.0; 12]);
+        let len = pieces[2].len();
+        let zeros = || std::iter::repeat_n(0.0, len).collect::<Vec<f64>>();
+        let (mut want, mut bars) = (zeros(), zeros());
         for (i, j) in [(0, 1), (0, 2), (1, 2)] {
             // T̃ and Uᵀ∇U are both antisymmetric: twice the pair I < J.
             let twice = phase.signum() * (r(i, p) * r(j, q) - r(i, q) * r(j, p));
@@ -423,4 +424,75 @@ fn xms_caspt2_nac_example() {
         let miss = (sum - d.data[at / 3 + h.len() / 3 * (at % 3)]).abs();
         assert!(miss <= 1e-12 * largest, "component {at}: {miss:e}");
     }
+}
+
+/// The skew water cation's three lowest doublets, N_α = 3 and N_β = 2
+/// active, from the ROHF: the pair (1, 2), the one that its plane lets
+/// couple. The CASSCF's roots are the reference's within 1e-8 hartree,
+/// held first; the pieces are the differences; the swapped pair's total is
+/// minus it, and the fold the pieces' total, over the one CASSCF, loaded.
+///
+/// Slow: `the_ground_pairs_pieces_are_the_differences` is its fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the cation in cc-pVDZ is in no run directory, and its subject
+// is the open shell from the ROHF to the coupling.
+fn two_doublets_coupling_is_the_differences_and_antisymmetric() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let started = std::time::Instant::now();
+    let file = "caspt2_nac_dw/h2o_skew_cation_ccpvdz_sa3_xms";
+    let (reference, dir) = (
+        document(file),
+        common::fresh_output("caspt2_nac_doublet_casscf"),
+    );
+    let of_pair = |states: [usize; 2], pieces: bool| {
+        let nac = format!("states = {states:?}\npieces = {pieces}\n");
+        let caspt2 = ("caspt2", "multistate = \"xms\"\nshift = 0.2\n");
+        doublet::config(file, 3, &[caspt2, ("nac", &nac)])
+    };
+    let mut first = of_pair([1, 2], true);
+    first.output = Some(dir.clone());
+    first.options_mut::<ScfStep>().write = Some(true);
+    first.options_mut::<CasscfStep>().write = Some(true);
+    let ran = run(first, Backing::Real).expect("the coupling's run");
+    let roots = doubles(&reference["casscf_energies"]);
+    let miss = max_abs_diff(ran.plan.output(CasscfStep).energies(), &roots);
+    println!("the CASSCF's roots: |d| {miss:.1e} of the reference's");
+    assert!(miss <= 1e-8, "another CASSCF solution: |d| = {miss:e}");
+    are_the_differences(&ran, &reference, [1, 2]);
+
+    let loaded = |states: [usize; 2], pieces: bool| {
+        let mut config = of_pair(states, pieces);
+        config.input = Some(dir.clone());
+        config.options_mut::<ScfStep>().load = true;
+        config.options_mut::<CasscfStep>().load = true;
+        run(config, Backing::Real).expect("the coupling over the loaded CASSCF")
+    };
+    // H_eff is solved again each run: its eigenvectors' signs carry over.
+    let total = |run: &Run| {
+        of(run, |nac, record| {
+            (nac.total().to_vec(), record.eigenvectors().to_vec())
+        })
+    };
+    let (d, r) = total(&ran);
+    for (states, pieces) in [([2, 1], true), ([1, 2], false)] {
+        let (other, theirs) = total(&loaded(states, pieces));
+        let dot = |k: usize| {
+            (0..3)
+                .map(|i| r[i * 3 + k] * theirs[i * 3 + k])
+                .sum::<f64>()
+        };
+        let sign = (dot(1) * dot(2)).signum() * if states == [1, 2] { -1.0 } else { 1.0 };
+        let off: Vec<f64> = d.iter().zip(&other).map(|(a, b)| a + sign * b).collect();
+        let (miss, largest) = (norm(&off) / norm(&d), max_abs_diff(&off, &[0.0; 9]));
+        println!("{states:?}, pieces {pieces}: {miss:.1e} of d_12's norm off, |d| {largest:.1e}");
+        match pieces {
+            true => assert!(miss <= ANTISYMMETRIC, "{miss:e}"),
+            false => assert!(largest <= SOLVED, "{largest:e}"),
+        }
+    }
+    println!("the doublets: {:.2} s", started.elapsed().as_secs_f64());
 }
