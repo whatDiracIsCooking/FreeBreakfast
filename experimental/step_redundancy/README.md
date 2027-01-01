@@ -30,7 +30,8 @@ stand-ins of [`workstation.md`](workstation.md) (#7110), milestone 146's
 harness, `ledger.py`'s `--system`. Full L-RSB is only planned there.
 That milestone's levers, a verdict each, are in "The workstation round"
 below (#7125), and milestone 153's in "The second workstation round"
-(#7709).
+(#7709). What their ports show in a whole step is "The ports, measured"
+(#7762).
 
 | File | What |
 |---|---|
@@ -49,6 +50,7 @@ below (#7125), and milestone 153's in "The second workstation round"
 | `threads.py` | A by-thread CPU sampler over `/proc` that needs no privilege (`record`), and its windows from a run's debug log (`windows`), for a box where `perf` cannot sample. Standard library only |
 | `ledger.py` | Runs the path (`run`) and writes the tables (`table`, `walks`, `write`, `rhs`, `solves`). Standard library only |
 | `workstation.py` | `ledger.py`'s `--system` and `plans`: the workstation's stand-ins, their configs, their runs under the card's lock, and their pages. What a later experiment imports. Standard library only |
+| `ports.py` | Milestone 154's ports before and after in whole steps (#7761, #7762), into `workstation.md` and `workstation.json`. Its `table` needs PySCF |
 | `psb3_converged.toml`, `psb3_step.toml` | PSB3's converged run and carried step; the L-RSB stand-ins' configs come from `--lrsb`'s `261213/probe/` |
 | [`workstation.md`](workstation.md) | One step a stand-in on the 3080: seconds, device peak, counts, stages, acceptance; and full L-RSB's plan on both cards |
 | [`workstation_walks.md`](workstation_walks.md), [`workstation_rhs.md`](workstation_rhs.md), [`workstation_solves.md`](workstation_solves.md) | The stand-ins' class walks, right-hand sides and solves inside, a section a system and a column a card |
@@ -938,12 +940,15 @@ page's.
   the host's add, about 25 of the 31.8, and host loops the port does not
   touch moved by 7 to 10 % between the two runs, as much as the saving.
   What the traces do show: 1.1 s of the walks' copies ran beside a
-  kernel, and none did before. The 3080's step was not run, nor HIP.
-- **#7424 and #7425 were not measured together on the 3080.** Both change `reverse`
+  kernel, and none did before. **The 3080's step decides it:** 72.5 of 659 s,
+  11.0 % ("The ports, measured", below), over the 52 to 55 computed. HIP was
+  not run.
+- **#7424 and #7425 were never switched apart in one build.** Both change `reverse`
   and `Streamed` in `mrpt/gpu/src/integrals.rs`. Their 61.1 s and 52 to
-  55 s are each against the unchanged L-RSB step on the 3080, so 113 to
-  116 s of about 735 s is the most the pair saves there, not a
-  measurement. #7425's saving exists only where rows are streamed: a card
+  55 s are each against the unchanged L-RSB step on the 3080, 113 to 116 s
+  of about 735. Three builds give the walks backwards 340.1 s without either,
+  272.2 with #7424 and 203.7 with both, and other changes lie between the
+  first two. #7425's saving exists only where rows are streamed: a card
   that holds B's corner rows and Λ's core rows has no copy to hide.
 - **#7121's port has a gate.** The product pays on a singlet, and the CI
   solvers' vectors are not singlets today. #7429 counts the sweeps under
@@ -979,7 +984,7 @@ says what a run on the target card must confirm.
 |---|---|---|---|---|---|
 | 1 | #7426, `conv_tol` 1e-9 in the step's configs | One macro iteration, about 26 J/K passes, at 8 of 39 steps; at all four steps scored from #7427's start (read from logs) | Decapentaene, 3080 | In the configs. On a GH200 this directory's step passes with the line, 1.5e-7 hartree/bohr and 8.2e-8 of the coupling from `cold`, and saves nothing: 3 macro iterations and 49 J/K passes with it or without. One L-RSB step against its `cold` run says how often it applies there, under that config's `conv_tol_grad` of 1e-7 | — |
 | 2 | #7424, `reverse`'s batches as one gemm | 5384 of 5384 batches at three times the rate: 61.1 s of 735.7 s, 8.3 %, measured in the step | The L-RSB geometry, 3080 | Ported. The gfx1200's step, never run; an L-RSB step on the target card, whose two rates at n = 10 a GH200 gives as 10 to 14 and 28 to 36 TFLOP/s | — |
-| 3 | #7425, the fetch and the drain beside the kernels | 52 to 55 s of 734 s, 7.1 to 7.5 %, computed; no byte more | The L-RSB geometry's tiles, 3080 | Ported. A run of the changed step on the 3080: a GH200's gave 0.68 of the rule, inside its noise; whether the target card streams any row at all | #7424 (the same code) |
+| 3 | #7425, the fetch and the drain beside the kernels | 52 to 55 s of 734 s, 7.1 to 7.5 %, computed; no byte more | The L-RSB geometry's tiles, 3080 | Ported. Measured on the 3080: 72.5 of 659 s, 11.0 % (#7762). A GH200's gave 0.68 of the rule, inside its noise; whether the target card streams any row at all | #7424 (the same code) |
 | 4 | #7427, the four-point start | 7 to 10 of 31 to 41 Z-vector products; 12 to 18 s of 734 s on the L-RSB geometry (computed). Ported: 976 products against 1291 over 37 steps of a trajectory fed its own answers, on a GH200 (`docs/measured/nevpt2_gradient.md`) | Decapentaene, 3080 and GH200 | Four consecutive MD points of L-RSB, the fifth started both ways | — |
 | 5 | #7428, the CI RDMs as gemms | 214 calls: 2.3 s, 8.1 %, of decapentaene's step; 3.0 s, 0.4 %, of the L-RSB geometry's (computed) | Decapentaene, the L-RSB geometry; 3080 and gfx1200 | A prototype was never built: both forms in one process on the target card, at CAS(12,12)'s determinants | — |
 | 6 | #7429, a singlet's sigma over its pivots | 1.887× fewer gemm flops at CAS(12,12); a sigma 1.61× and 1.74× | Seeded singlets; 3080 and gfx1200 | Counted, go ([`averaged.md`](../sigma_split/averaged.md), GH200): the averaged diagonal takes at most 1.046× the sigmas at CAS(10,10) and 1.009× at CAS(12,12). The solvers' vectors put back in the singlets each sweep, and that cost | — |
@@ -1013,7 +1018,7 @@ Each with the run that would settle it.
 | #7114 | Srsi's 10 × 10 sums over 684,288 rows: at most 3.0 s and 30 s | Timed as a batch over runs of rows, or as a `gemv` a column |
 | #7161 | The half- and back-transforms' batches as one gemm: at most 8.2 s, 1.1 %, and 4.8 s, 0.6 % (computed) | One J/K pass timed with its readers taking a transposed output |
 | #7161 | The one gemm on the gfx1200: 71 s of 850 s (computed, #7114) | #7424's step on that card |
-| #7162 | The pair's saving in a changed step, and the kernels' up to 14 % from a card that no longer idles | #7425's step, old and new, on one card |
+| #7162 | How much of #7425's 72.5 s, over the 52 to 55 computed, is the kernels' up to 14 % from a card that no longer idles | The two builds' walks traced on one card |
 | #7121 | The compressed product inside the Davidson and the CG | #7429's first piece |
 | #7111 | The sigma's gemm at the card's 4096³ rate: 1.19× and 1.18× (computed) | Another shape of the same product timed beside the library's; none was tried |
 | #7112 | A cut of 4096 columns against 16 384 | Both widths in one process on an H100, the one card seen to slow on a long k |
@@ -1165,3 +1170,39 @@ Not run in this milestone: full L-RSB as a step or an energy, any stand-in
 on a GH200 or an H100, and any trajectory but decapentaene's. HIP did not run
 the rows of #7698, #7699, #7701, #7704 and #7707. CUDA did not run those of
 #7702, #7703, #7706 and #7708, and made plans alone for #7697.
+
+## The ports, measured (milestone 154, #7762)
+
+What each port of the two rounds claimed, and what whole steps show with it
+in. The steps are [`workstation.md`](workstation.md), "Milestone 154's ports, in
+whole steps": 281f7f22d against 0164d200c, one run each, the RTX 3080, CUDA.
+"Deca." is decapentaene's SA2-CAS(10,10), "PSB3" its SA3-CAS(6,6), "L-RSB" the
+L-RSB geometry at SA2-CAS(10,10).
+
+| `step`, s | before | after | The milestone's ports |
+|---|---:|---:|---|
+| PSB3 | 5.98 | 5.76 | All of it, with #7775: −3.7 % |
+| Deca. | 24.11 | 23.44 | All of it, with #7775: −2.8 % |
+| L-RSB | 658.67 | 584.72 | At most 1.3 s, 0.2 %; the rest is #7425's |
+
+| Port | Claimed | Shown in a step | Card and run | Unsettled |
+|---|---|---|---|---|
+| A singlet's CI over its pivots and kept in the singlets: #7429, #7754 to #7756, #7758, #7759, #7787 | A sigma 1.61× at CAS(12,12), and 1.20× at CAS(10,10) in the crates; a warm Davidson at CAS(10,10) from 78 iterations to 47 | A sigma 1.23× on Deca., and **0.77× on PSB3: slower**. The sigma is 8.2, 4.3 and about 0.5 % of a step, so the step gains 2.8 %, 3.7 % and at most 0.2 %. The CI solves take a third of their time on all three | 3080, `step` and `cold`; the sigma traced on PSB3 and Deca., computed on L-RSB. The claims: the 3080's sigma, a GH200's Davidson | A step at CAS(12,12), where the sigma matters most. #7754's share of the CI solves against #7775's. Whether a small space should keep the whole product |
+| No p on hydrogen, `cc-pVDZ-no-H-p`: #7731, #7757 | 38 % of L-RSB's `cold` | Deca. −21.9 %, PSB3 −13.3 % of `step`, by request only. C-H bonds up to 0.0054 Å longer | 3080, `step`; the claim and the bonds ([`../step_basis/`](../step_basis/README.md)), gfx1200 | L-RSB's `step` over it. Vibrations, barriers and intersections |
+| The QD states' overlap in the coupling's place: #7728, #7760, #6760, #6761 | 27 % of Deca.'s step, 20 % of PSB3's | 25.8 and 20.2 %. The overlap itself is 0.129 and 0.011 s on the host | 3080, `step` with no `[nac]` on its own path | No step calls `qd::state_overlaps`. L-RSB's step without its coupling |
+| `[nevpt2] naf_threshold = 1e-3`: #7733 | 35 % of L-RSB's walks forward, the projection counted | 37 % there; the energy step −34.6 %, Deca. −6.6, PSB3 −4.8 %. At most 0.065 mhartree and 0.062 meV. Nothing of a carried step, which refuses it | 3080, the energy alone; the claim, gfx1200 | One energy at CAS(12,12): a state's error has a third of its bar left on L-RSB. Gradients |
+| `response_tolerance` past 1e-6: #7431 | No saving: what a looser key costs | Nothing to run: a page | — | — |
+
+Two ports of the first round are in "after" too, and outside the milestone:
+
+| Port | Claimed | Shown in a step | Card and run | Unsettled |
+|---|---|---|---|---|
+| #7425, the fetch and the drain beside the kernels | 52 to 55 s of L-RSB's 734 | **72.5 s of 659, 11.0 %**: the walks backwards 272.2 → 203.7 s, forward 53.6 → 49.6 s. Nothing on Deca. and PSB3, which stream almost nothing | 3080, `step`; `cold` falls by 71.3 s | Why it beats the rule. The gfx1200 |
+| #7427, the start over up to four points | 7 to 10 of 31 to 41 Z-vector products | Not exercised: these paths carry two points, whose start is unchanged | A GH200's trajectory of Deca. (`docs/measured/nevpt2_gradient.md`): 976 products against 1291 | Four consecutive points of L-RSB |
+
+- **These savings are not added.** The smaller set, the step without its
+  coupling and the threshold were each run alone against the same "after".
+- **The sigma's port is for CAS(12,12),** whose step was planned here and not
+  run. There it also frees 0.12 GiB of an 8000 MiB plan, which holds 107 more
+  of B's AO rows with it.
+- **HIP ran none of these steps.**

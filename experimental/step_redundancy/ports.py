@@ -3,7 +3,12 @@ builds, `before` at 281f7f22d and `after` on `main` with the ports in.
 
     ports.py run --system S --before FBF     every run of one system
     ports.py trace --system S --before FBF   each side's `step` under nsys
+    ports.py plans --before FBF --lrsb DIR   full L-RSB's step, planned by both
     ports.py table                           workstation.json and .md's section
+
+`lrsb-cas10` needs `--lrsb DIR`, .temp/nevpt2/rsb/sim/, and has the two paths
+and the energies alone. `--only before/step,after/step` is a part of a system,
+so that a run can have a quiet window of its own.
 
 The runs are in runs/ports/<system>/<path>/, read as workstation.py's are:
 
@@ -28,6 +33,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import ledger
@@ -37,9 +43,12 @@ CARD = "cuda"
 PORTS = ws.RUNS / "ports"
 BEFORE = "281f7f22d"
 SIDES = ("before", "after")
-SYSTEMS = ("psb3", "decapentaene")
+SYSTEMS = ("psb3", "decapentaene", "lrsb-cas10")
+# Minutes a run: its two paths, `cold` and the energies alone, and no trace.
+LONG = ("lrsb-cas10",)
 CUT = "cc-pVDZ-no-H-p"
 NAF = 1e-3  # hartree
+PLAN_CAP = 8000  # MiB, the 3080's for full L-RSB (workstation.py's PLANS)
 UNCOUPLED = ("earlier", "previous", "step")
 
 
@@ -57,12 +66,12 @@ def one(build: tuple[Path, str], config: dict, path: Path, name: str) -> None:
     ws.run_config(CARD, build[0], toml, path / f"{name}.log", build[1])
 
 
-def configs(system: str, path: str) -> dict:
+def configs(system: str, path: str, lrsb: str | None = None) -> dict:
     """The path's configs by name, `converged` `before`'s but over the cut
     set, which needs its own. The cut set keeps decapentaene's active list
     (../step_basis/basis.py picks it by the π weight)."""
     into = PORTS / system / path
-    got = dict(ws.configs(system, None, into, None, CARD))
+    got = dict(ws.configs(system, lrsb, into, None, CARD))
     if path == "after-no-hp":
         for config in got.values():
             config["basis"]["name"] = CUT
@@ -75,16 +84,16 @@ def configs(system: str, path: str) -> dict:
     return got
 
 
-def builds(before: str) -> dict:
+def builds(before: str, commit: str | None = None) -> dict:
     return {
         "before": (Path(before).resolve(), BEFORE),
-        "after": (ws.binary_of(CARD), ws.head()),
+        "after": (ws.binary_of(CARD), commit or ws.head()),
     }
 
 
-def energy(system: str, threshold: float | None) -> dict:
+def energy(system: str, threshold: float | None, lrsb: str | None) -> dict:
     """The carried step's `[nevpt2]` at x0 over the loaded CASSCF."""
-    got = configs(system, "before")
+    got = configs(system, "before", lrsb)
     config = json.loads(json.dumps(got["converged"]))
     config["input"] = str(PORTS / system / "before" / "converged")
     for key in ("start", "write"):
@@ -97,27 +106,34 @@ def energy(system: str, threshold: float | None) -> dict:
     return config
 
 
+def todo(system: str, lrsb: str | None) -> list[tuple[str, str, dict]]:
+    """Every run as (path, name, config), in run order: the CASSCF both sides
+    start from, then the paths, run by run where a run is minutes, so that a
+    pair shares the box's hour."""
+    got = {p: configs(system, p, lrsb) for p in SIDES}
+    out = [("before", "converged", got["before"]["converged"])]
+    if system in LONG:
+        out += [(p, n, got[p][n]) for n in ws.PATH for p in SIDES]
+    else:
+        out += [(p, n, got[p][n]) for p in SIDES for n in ws.PATH]
+        cut = configs(system, "after-no-hp")
+        out += [("after-no-hp", n, cut[n]) for n in ("converged", *ws.PATH)]
+        for path in (f"{s}-uncoupled" for s in SIDES):
+            alone = configs(system, path)
+            out += [(path, n, alone[n]) for n in UNCOUPLED]
+    for name, threshold in (("before", None), ("after", None), ("after-naf", NAF)):
+        out.append(("energy", name, energy(system, threshold, lrsb)))
+    return out
+
+
 def cmd_run(args) -> None:
-    build = builds(args.before)
-    into = PORTS / args.system
-    first = configs(args.system, "before")["converged"]
-    one(build["before"], first, into / "before", "converged")
-    for path in ("before", "after", "after-no-hp", "before-uncoupled"):
-        got = configs(args.system, path)
-        names = UNCOUPLED if path.endswith("-uncoupled") else ws.PATH
-        if path == "after-no-hp":
-            names = ("converged", *names)
-        for name in names:
-            one(build[path.split("-")[0]], got[name], into / path, name)
-    got = configs(args.system, "after-uncoupled")
-    for name in UNCOUPLED:
-        one(build["after"], got[name], into / "after-uncoupled", name)
-    for side, name, threshold in (
-        ("before", "before", None),
-        ("after", "after", None),
-        ("after", "after-naf", NAF),
-    ):
-        one(build[side], energy(args.system, threshold), into / "energy", name)
+    build = builds(args.before, args.commit)
+    only = args.only.split(",") if args.only else None
+    for path, name, config in todo(args.system, args.lrsb):
+        if only and f"{path}/{name}" not in only:
+            continue
+        side = (name if path == "energy" else path).split("-")[0]
+        one(build[side], config, PORTS / args.system / path, name)
 
 
 def cmd_trace(args) -> None:
@@ -135,6 +151,34 @@ def cmd_trace(args) -> None:
             ws.locked_call(CARD, call, stdout=log, stderr=log).check_returncode()
         call = ["nsys", "export", "--type=sqlite", "-o", f"{trace}.sqlite", trace]
         subprocess.run(call, check=True)
+
+
+def cmd_plans(args) -> None:
+    """Full L-RSB's step, SA2-CAS(12,12), planned by both builds at the
+    3080's cap of 8000 MiB, its earlier points ../device_lambda/sizing.py's
+    stand-ins. No card: the cap is written, and nothing is run."""
+    sys.path.insert(0, str(ws.HERE.parent / "device_lambda"))
+    import sizing
+
+    texts = {}
+    for side, (binary, commit) in builds(args.before, args.commit).items():
+        into = PORTS / "plans" / side
+        into.mkdir(parents=True, exist_ok=True)
+        source = tomllib.loads(ledger.CARRIED.read_text())
+        source["molecule"]["xyz"] = str(
+            Path(args.lrsb).resolve() / "md_step" / "lrsb_md.xyz"
+        )
+        source["input"] = source["casscf"]["earlier_input"] = str(into / "none")
+        source["resources"] = {
+            "host_compute_threads": ws.HOST_THREADS,
+            "device_cap_mib": PLAN_CAP,
+        }
+        (into / "source.toml").write_text(ledger.toml_text(source, "# plans' source"))
+        texts[f"{side} `{commit}`"] = sizing.plan(binary, into / "source.toml", into)
+    lines = ["### Full L-RSB, SA2-CAS(12,12): planned at 8000 MiB, not run", ""]
+    lines += ws.plan_lines([(CARD, n, t) for n, t in texts.items()])
+    ws.put(ws.PAGES["table"], "ports plans", lines)
+    print("\n".join(lines))
 
 
 # ---------------------------------------------------------------- reading
@@ -243,39 +287,23 @@ def line(what: str, run: dict, ref: dict) -> str:
 
 
 def acceptance(into: Path) -> list[str]:
-    got = {
-        (p, n): arrays(into / p, n)
-        for p in (*SIDES, "after-no-hp")
-        for n in ("step", "cold")
-    }
-    alone = {s: arrays(into / f"{s}-uncoupled", "step") for s in SIDES}
-    return [
-        line(
-            "`step` after against `cold` after",
-            got["after", "step"],
-            got["after", "cold"],
-        ),
-        line(
-            "`cold` after against `cold` before",
-            got["after", "cold"],
-            got["before", "cold"],
-        ),
-        line(
-            "`step` before against `cold` before",
-            got["before", "step"],
-            got["before", "cold"],
-        ),
-        line(
-            f"Over {CUT}, `step` against `cold`",
-            got["after-no-hp", "step"],
-            got["after-no-hp", "cold"],
-        ),
-        line(
+    """The lines of #7761's bars whose two runs are there."""
+    lines = []
+    for what, run, ref in (
+        ("`step` after against `cold` after", "after/step", "after/cold"),
+        ("`cold` after against `cold` before", "after/cold", "before/cold"),
+        ("`step` before against `cold` before", "before/step", "before/cold"),
+        (f"Over {CUT}, `step` against `cold`", "after-no-hp/step", "after-no-hp/cold"),
+        (
             "The step without its coupling, after, against `cold` after",
-            alone["after"],
-            got["after", "cold"],
+            "after-uncoupled/step",
+            "after/cold",
         ),
-    ]
+    ):
+        a, b = into / run, into / ref
+        if a.exists() and b.exists():
+            lines.append(line(what, arrays(a.parent, a.name), arrays(b.parent, b.name)))
+    return lines
 
 
 def overlap(into: Path, system: str) -> dict:
@@ -311,8 +339,9 @@ def read(system: str) -> dict:
     out["energy"] = {
         n: energy_run(into / "energy", n) for n in ("before", "after", "after-naf")
     }
-    out["traced"] = {s: spans(into / s / "traced.nsys-rep") for s in SIDES}
-    out["overlap"] = overlap(into, system)
+    if system not in LONG:
+        out["traced"] = {s: spans(into / s / "traced.nsys-rep") for s in SIDES}
+        out["overlap"] = overlap(into, system)
     out["acceptance"] = acceptance(into)
     return out
 
@@ -411,40 +440,39 @@ def sigma_rows(got: dict) -> list[list]:
 
 def levers(got: dict) -> list[str]:
     e, full = got["energy"], {s: got[s]["step"]["runs_s"] for s in SIDES}
-    alone = {s: got[f"{s}-uncoupled"]["step"]["runs_s"] for s in SIDES}
-    cut = got["after-no-hp"]
-    rows = [
-        [
-            "`step`",
-            *(f"{full[s]:.2f}" for s in SIDES),
-            change(full["before"], full["after"]),
-        ],
-        [
-            "`step` without its coupling",
-            *(f"{alone[s]:.2f}" for s in SIDES),
-            change(alone["before"], alone["after"]),
-        ],
-        ["the same against `step`", *(change(full[s], alone[s]) for s in SIDES), ""],
-        ["one QD overlap, host", "", f"{got['overlap']['seconds']:.3f}", ""],
-        [f"`step` over {CUT}", "", f"{cut['step']['runs_s']:.2f}", ""],
-        [
-            "the same against `step`",
-            "",
-            change(full["after"], cut["step"]["runs_s"]),
-            "",
-        ],
-        [f"`cold` over {CUT}", "", f"{cut['cold']['runs_s']:.2f}", ""],
+    rows = [["`step`", *(f"{full[s]:.2f}" for s in SIDES), change(*full.values())]]
+    if got["after-uncoupled"]:
+        alone = {s: got[f"{s}-uncoupled"]["step"]["runs_s"] for s in SIDES}
+        cut = {n: got["after-no-hp"][n]["runs_s"] for n in ("step", "cold")}
+        rows += [
+            [
+                "`step` without its coupling",
+                *(f"{alone[s]:.2f}" for s in SIDES),
+                change(*alone.values()),
+            ],
+            [
+                "the same against `step`",
+                *(change(full[s], alone[s]) for s in SIDES),
+                "",
+            ],
+            ["one QD overlap, host", "", f"{got['overlap']['seconds']:.3f}", ""],
+            [f"`step` over {CUT}", "", f"{cut['step']:.2f}", ""],
+            ["the same against `step`", "", change(full["after"], cut["step"]), ""],
+            [f"`cold` over {CUT}", "", f"{cut['cold']:.2f}", ""],
+        ]
+    naf = e["after-naf"]
+    rows += [
         [
             "`[nevpt2]` alone, its run",
             *(f"{e[s]['step_s']:.3f}" for s in SIDES),
-            change(e["before"]["step_s"], e["after"]["step_s"]),
+            change(*(e[s]["step_s"] for s in SIDES)),
         ],
-        [f"with `naf_threshold = {NAF:g}`", "", f"{e['after-naf']['step_s']:.3f}", ""],
+        [f"with `naf_threshold = {NAF:g}`", "", f"{naf['step_s']:.3f}", ""],
         ["the walks forward", *(f"{e[s]['walks_s']:.3f}" for s in SIDES), ""],
         [
             "with the threshold, and its projection",
             "",
-            f"{e['after-naf']['walks_s']:.3f} + {e['after-naf']['naf_s']:.3f}",
+            f"{naf['walks_s']:.3f} + {naf['naf_s']:.3f}",
             "",
         ],
     ]
@@ -465,9 +493,8 @@ def naf_line(got: dict) -> str:
 def cmd_table(args) -> None:
     record = json.loads(ws.RECORD.read_text())
     ports = record.setdefault("ports", {})
-    for system in SYSTEMS:
-        if (PORTS / system).exists():
-            ports[system] = read(system)
+    for system in [args.system] if args.system else SYSTEMS:
+        ports[system] = read(system)
     ws.RECORD.write_text(ws.record_text(record))
     lines = []
     for system, got in ports.items():
@@ -477,7 +504,9 @@ def cmd_table(args) -> None:
         cols = [got[s][n] for n in ("step", "cold") for s in SIDES]
         head = ["Count", *(f"`{n}` {s}" for n in ("step", "cold") for s in SIDES)]
         lines += [*md(head, [[k, *map(f, cols)] for k, f in COUNTS]), ""]
-        lines += [*md(["The sigma in `step`, traced", *SIDES], sigma_rows(got)), ""]
+        if "traced" in got:
+            head = ["The sigma in `step`, traced", *SIDES]
+            lines += [*md(head, sigma_rows(got)), ""]
         lines += [*levers(got), "", *got["acceptance"], naf_line(got), ""]
     ws.put(ws.PAGES["table"], "ports", lines[:-1])
     failed = [x for g in ports.values() for x in g["acceptance"] if "FAIL" in x]
@@ -493,8 +522,17 @@ def main() -> None:
         p = sub.add_parser(name)
         p.add_argument("--system", choices=SYSTEMS, required=True)
         p.add_argument("--before", required=True, help="281f7f22d's release fbf")
+        p.add_argument("--commit", help="after's, where the checkout moved on")
+        p.add_argument("--lrsb", help="L-RSB's inputs, .temp/nevpt2/rsb/sim/")
+        p.add_argument("--only", help="run: a list of <path>/<name>")
         p.set_defaults(func=func)
+    plans = sub.add_parser("plans")
+    plans.add_argument("--before", required=True, help="281f7f22d's release fbf")
+    plans.add_argument("--commit", help="after's, where the checkout moved on")
+    plans.add_argument("--lrsb", required=True, help="L-RSB's inputs")
+    plans.set_defaults(func=cmd_plans)
     table = sub.add_parser("table")
+    table.add_argument("--system", choices=SYSTEMS, help="read again; all if absent")
     table.set_defaults(func=cmd_table)
     args = parser.parse_args()
     args.func(args)
