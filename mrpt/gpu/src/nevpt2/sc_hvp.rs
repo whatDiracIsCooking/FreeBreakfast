@@ -172,10 +172,11 @@ use fb_core::error_handling::Result;
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut};
 
 use super::qd::eight;
-use super::sc::{ClassEnergies, ClassEnergy, EnergyInputs};
-use super::sc_adjoint::{EnergyBars, adjoint_scratch, sijrs_along_scratch};
+use super::sc::{ClassEnergies, ClassEnergy};
+use super::sc_adjoint::{adjoint_scratch, sijrs_along_scratch};
 use super::sc_second::{Along, Pass};
 use crate::class::{Batch, Class};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{Counts, MoBlocks};
 
 mod empty;
@@ -516,8 +517,9 @@ mod tests {
         partner_scores, partner_scores_into, rungs, rungs_into,
     };
     use crate::class::{Batch, Class};
+    use crate::inputs::EnergyInputs;
     use crate::integrals::MoBlocks;
-    use crate::nevpt2::sc::{EnergyInputs, perturbers, walked};
+    use crate::nevpt2::sc::{perturbers, walked};
     use crate::nevpt2::sc_adjoint::tests::{COUNTS, Point, with_bars};
     use crate::nevpt2::sc_adjoint::{Report, Seed, fixed};
     use crate::nevpt2::sc_second::{Along, Pass, Stencil};

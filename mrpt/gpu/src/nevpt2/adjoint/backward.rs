@@ -23,7 +23,7 @@ use super::reverse::{read_write, symmetrize, whole};
 use super::runs::{runs_backward, terms};
 use super::table::{BUILDS, Field, Field as F, From};
 use crate::integrals::{Counts, Drains, MoBlocks, h2e_adjoint, mo_blocks_adjoint};
-use crate::nevpt2::sc_adjoint::{einsum_adjoint, term_adjoint};
+use crate::intermediates::adjoint::{einsum_adjoint, term_adjoint};
 
 /// The builders backwards after the walk, for [`sc_adjoint`] and
 /// `qd_adjoint` alike: over `built` and its bars `runs`, the walk's

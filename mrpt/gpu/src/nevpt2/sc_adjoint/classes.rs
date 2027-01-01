@@ -15,18 +15,16 @@ use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut};
 
 use super::back::{Back, Seeded, Walked};
-use super::bars::EnergyBars;
-use super::einsum_bars::term_adjoint_scratch;
 use super::finish::{OWN, Report, Seed};
 use super::qd::eight;
 use super::sc::{
-    ClassEnergies, ClassEnergy, EnergyInputs, Plan, builds, extent, fit, h_terms, h1e_v_dims,
-    norm_terms, one_function, perturbers, slab_dims, slabs, src_dims, table_count, walked,
-    whole_count,
+    ClassEnergies, ClassEnergy, Plan, builds, extent, fit, h_terms, h1e_v_dims, norm_terms,
+    one_function, perturbers, slab_dims, slabs, src_dims, table_count, walked, whole_count,
 };
-use super::sweep::rows_adjoint_scratch;
 use crate::class::{Batch, Class};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{BlockSource, Counts, ExtBlock, LambdaTarget};
+use crate::intermediates::adjoint::{rows_adjoint_scratch, term_adjoint_scratch};
 use crate::intermediates::quadratic_scratch;
 
 /// Returns the `(device, pinned)` doubles of scratch

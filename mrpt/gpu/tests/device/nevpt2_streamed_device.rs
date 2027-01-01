@@ -32,13 +32,12 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, PartMut, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::class::Batch;
+use fb_mrpt::inputs::{EnergyBars, EnergyInputs};
 use fb_mrpt::integrals::{
     BHost, BlockSource, Counts, HostBlock, LambdaTarget, Streamed, streamed_scratch,
 };
 use fb_mrpt::nevpt2::qd::{pc_effective_hamiltonian, sc_effective_hamiltonian};
-use fb_mrpt::nevpt2::sc::EnergyInputs;
-use fb_mrpt::nevpt2::sc_adjoint::{self, EnergyBars};
-use fb_mrpt::nevpt2::{pc, pc_adjoint, sc};
+use fb_mrpt::nevpt2::{pc, pc_adjoint, sc, sc_adjoint};
 
 use crate::common;
 

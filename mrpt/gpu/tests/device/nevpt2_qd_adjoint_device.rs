@@ -126,6 +126,7 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout as Scra
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, Stream, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::class::Batch;
+use fb_mrpt::inputs::{EnergyBars, EnergyInputs};
 use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::pc;
 use fb_mrpt::nevpt2::pc_adjoint::{
@@ -133,12 +134,11 @@ use fb_mrpt::nevpt2::pc_adjoint::{
     pc_effective_hamiltonian_adjoint_seeds, pc_effective_hamiltonian_adjoint_seeds_scratch,
 };
 use fb_mrpt::nevpt2::qd::pc_effective_hamiltonian;
-use fb_mrpt::nevpt2::sc::{ClassEnergies, EnergyInputs};
+use fb_mrpt::nevpt2::sc::ClassEnergies;
 use fb_mrpt::nevpt2::sc_adjoint::{
-    EnergyBars, class_energies_adjoint, class_energies_adjoint_scratch,
-    sc_effective_hamiltonian_adjoint, sc_effective_hamiltonian_adjoint_scratch,
-    sc_effective_hamiltonian_adjoint_seeds, sc_effective_hamiltonian_adjoint_seeds_host,
-    sc_effective_hamiltonian_adjoint_seeds_scratch,
+    class_energies_adjoint, class_energies_adjoint_scratch, sc_effective_hamiltonian_adjoint,
+    sc_effective_hamiltonian_adjoint_scratch, sc_effective_hamiltonian_adjoint_seeds,
+    sc_effective_hamiltonian_adjoint_seeds_host, sc_effective_hamiltonian_adjoint_seeds_scratch,
 };
 
 use crate::common;

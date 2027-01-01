@@ -27,12 +27,12 @@ use fb_core_gpu::device::{
 
 use super::super::adjoint::read;
 use super::super::pc;
-use super::super::sc::EnergyInputs;
 use super::pc_density::{Tenants, pc_scratch, pc_shape, s1_of};
 #[cfg(doc)]
 use super::sc_density::sc_pt2_transition_density;
 use super::{Blocks, CLASSES, check, has, parts, rho, rho_len};
 use crate::class::{Batch, Class};
+use crate::inputs::EnergyInputs;
 use crate::integrals::{BlockSource, Counts};
 
 /// The name the entry's refusals carry.
@@ -84,7 +84,7 @@ struct Solve<'a, 'e, B> {
 /// use fb_mrpt::integrals::{Counts, MoBlocks};
 /// use fb_mrpt::nevpt2::nac::uniform_pt2_transition_density;
 /// use fb_mrpt::class::Batch;
-/// use fb_mrpt::nevpt2::sc::EnergyInputs;
+/// use fb_mrpt::inputs::EnergyInputs;
 ///
 /// // Two states' coupling density at T = ½ (e_0 e_1ᵀ − e_1 e_0ᵀ), h their energies.
 /// fn two_states(

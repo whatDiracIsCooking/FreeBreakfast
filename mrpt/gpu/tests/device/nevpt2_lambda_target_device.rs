@@ -46,12 +46,12 @@ use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, Part, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::class::Batch;
+use fb_mrpt::inputs::EnergyBars;
 use fb_mrpt::integrals::{
     Counts, ExtBlock, LambdaTarget, MoBlocks, h2e, h2e_adjoint, h2e_scratch, mo_blocks_adjoint,
     mo_blocks_adjoint_rows, slab, slab_adjoint,
 };
-use fb_mrpt::nevpt2::pc_adjoint;
-use fb_mrpt::nevpt2::sc_adjoint::{self, EnergyBars};
+use fb_mrpt::nevpt2::{pc_adjoint, sc_adjoint};
 
 use crate::common;
 

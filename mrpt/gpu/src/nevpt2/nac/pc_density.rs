@@ -20,12 +20,12 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::super::adjoint::read;
 use super::super::pc;
-use super::super::sc::EnergyInputs;
 use super::sc_density::n_mo;
 #[cfg(doc)]
 use super::sc_density::sc_pt2_transition_density;
 use super::{Blocks, CLASSES, S1, block, check, has, parts, rho, rho_len, rho_work};
 use crate::class::{self, Batch, Class};
+use crate::inputs::EnergyInputs;
 use crate::integrals::{BlockSource, Counts};
 use crate::intermediates::{einsum, einsum_scratch};
 
@@ -135,7 +135,7 @@ pub(crate) fn s1_len(class: Class, c: &Counts) -> Result<usize> {
 /// use fb_mrpt::integrals::{Counts, MoBlocks};
 /// use fb_mrpt::nevpt2::nac::pc_pt2_transition_density;
 /// use fb_mrpt::class::Batch;
-/// use fb_mrpt::nevpt2::sc::EnergyInputs;
+/// use fb_mrpt::inputs::EnergyInputs;
 ///
 /// // Two states' coupling density at T = ½ (e_0 e_1ᵀ − e_1 e_0ᵀ).
 /// fn two_states(

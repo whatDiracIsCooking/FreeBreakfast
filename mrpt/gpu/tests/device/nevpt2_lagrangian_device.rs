@@ -52,11 +52,11 @@ use fb_core_gpu::device::{DeviceSlice, GpuResources, HostSliceMut, PartMut, part
 use fb_core_gpu::flow::{Demands, Held, Placement, Plan, Slot, Step, StepStreams, View};
 use fb_core_gpu::testing::download_at;
 use fb_mrpt::class::Batch;
+use fb_mrpt::inputs::EnergyBars;
 use fb_mrpt::nevpt2::adjoint::{Built, orbital_source, sc_adjoint};
 use fb_mrpt::nevpt2::lagrangian::{Lagrangian, Spans};
 use fb_mrpt::nevpt2::sc::{ClassEnergies, ClassEnergy};
-use fb_mrpt::nevpt2::sc_adjoint::{self, EnergyBars};
-use fb_mrpt::nevpt2::{pc, pc_adjoint, zc};
+use fb_mrpt::nevpt2::{pc, pc_adjoint, sc_adjoint, zc};
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;

@@ -11,16 +11,15 @@ use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, permute};
 
 use super::super::held::{Held, HeldField};
-use super::super::plan::swapped;
 use super::super::terms::{BatchOf, Pair, each_tuple, up};
 use super::super::uniform::UniformRows;
 use super::Sizes;
 use crate::class::{Class, one_body, slab_dims, tuples, walked, y_dims};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{BlockSource, Counts, LambdaTarget, slab, slab_adjoint};
+use crate::intermediates::adjoint::swapped;
 use crate::intermediates::einsum;
 use crate::nevpt2::pc::{Poles, Walk, dispatch, finish_over, h1e_v_dims};
-use crate::nevpt2::sc::EnergyInputs;
-use crate::nevpt2::sc_adjoint::EnergyBars;
 
 /// What every batch of the walk reads: the first pair's inputs, every
 /// root's T and t1 (`td`, `t1d` a block's extents), Srsi's ket λ and

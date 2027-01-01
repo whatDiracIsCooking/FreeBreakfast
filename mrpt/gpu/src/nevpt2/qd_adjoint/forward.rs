@@ -17,7 +17,6 @@ use fb_core_gpu::scope;
 use fb_mcscf::cut;
 use fb_recipes::einsum::{Block, permute};
 
-use super::super::sc::EnergyInputs;
 use super::super::sc_adjoint::transition_len;
 use super::adjoint::{
     BMo, BUILDS, Build, Built, Dims, Field, From, Functional, Holds, Shape, read, runs_forward,
@@ -28,6 +27,7 @@ use super::reversal::{off_diagonal, reversed};
 use super::sizes::{arrays_len, own_len, own_lens, streamed_lens};
 #[cfg(doc)]
 use super::uniform::uniform_f3s;
+use crate::inputs::EnergyInputs;
 use crate::integrals::MoBlocks;
 use crate::intermediates::{einsum, quadratic};
 

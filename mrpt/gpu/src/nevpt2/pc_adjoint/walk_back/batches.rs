@@ -13,14 +13,14 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::super::held::{Held, HeldField, Rows};
 use super::super::one_class::Ket;
-use super::super::plan::swapped;
 use super::super::terms::{BatchOf, Terms, deltas, up};
 use super::totals::Totals;
 use crate::class::{Class, one_body, shares, slab_dims, tuples, walked, y_dims};
+use crate::inputs::EnergyBars;
 use crate::integrals::{BlockSource, Counts, LambdaTarget, slab, slab_adjoint};
+use crate::intermediates::adjoint::swapped;
 use crate::intermediates::einsum;
 use crate::nevpt2::pc::{Solved, Walk, dispatch, finish, h1e_v_dims};
-use crate::nevpt2::sc_adjoint::EnergyBars;
 
 /// What every batch of the walk reads: the class, its blocks and its
 /// ket, a fixed walk's held set, the solve of `m` kept modes over `d`,

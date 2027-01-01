@@ -43,10 +43,11 @@ use fb_core_gpu::device::{
 use super::jets::amplitudes;
 use super::{Scratch, TraceLine, sijrs_second_at_trace};
 use crate::class::{Batch, Class};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{Counts, MoBlocks};
 use crate::nevpt2::qd::states;
-use crate::nevpt2::sc::{ClassEnergies, EnergyInputs, perturbers, walked};
-use crate::nevpt2::sc_adjoint::{EnergyBars, transition_len};
+use crate::nevpt2::sc::{ClassEnergies, perturbers, walked};
+use crate::nevpt2::sc_adjoint::transition_len;
 use crate::nevpt2::sc_hvp::{class_energies_hvp_scratch, shifted_lens};
 use crate::nevpt2::sc_second::{Jet, second_scratch};
 

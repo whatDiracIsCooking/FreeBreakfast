@@ -49,12 +49,11 @@ use super::qd_sweep::{
     root_bar_sets,
 };
 use super::uniform_fold::uniform_pair_fold_tangent;
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::nevpt2::adjoint::{Built, Field, Field as F, Functional, Shape, read, whole};
 #[cfg(doc)]
 use crate::nevpt2::qd_adjoint::qd_adjoint;
 use crate::nevpt2::qd_adjoint::{self, QdAdjoint, QdBuilt, off_diagonal, own_len, traces_adjoint};
-use crate::nevpt2::sc::EnergyInputs;
-use crate::nevpt2::sc_adjoint::EnergyBars;
 use crate::nevpt2::tangent::{qd_builders_tangent_uniform, qd_uniform_outputs_len};
 
 /// The doubles of the uniform walk's pair bars over `a` active orbitals

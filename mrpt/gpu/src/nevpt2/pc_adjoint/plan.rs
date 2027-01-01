@@ -11,11 +11,12 @@ use crate::class::{
     Batch, Class, n1, one_body, shares, sizes, slab_dims, t_dims, t1_dims, tuples, walked, y_dims,
 };
 use crate::integrals::Counts;
+use crate::intermediates::adjoint::{einsum_adjoint_scratch, rows_adjoint_scratch, swapped};
 use crate::intermediates::einsum_scratch;
 use crate::nevpt2::pc::{
     S3_METRIC, S3_ONE_BODY, SIR_S22, h1e_v_dims, matrices, regroup_scratch, transition_matrices,
 };
-use crate::nevpt2::sc_adjoint::{self, einsum_adjoint_scratch, rows_adjoint_scratch};
+use crate::nevpt2::sc_adjoint;
 
 /// A class's reverse walk: its step and its scratch.
 #[derive(Clone, Copy)]
@@ -23,24 +24,6 @@ pub(super) struct Plan {
     pub(super) step: usize,
     pub(super) device: usize,
     pub(super) pinned: usize,
-}
-
-/// `spec`, a two-operand einsum `"A,B->O"`, with the output and operand
-/// `k` swapping roles: `"O,B->A"` or `"O,A->B"`, the string of operand
-/// `k`'s bar for a bar on the output (the module's "The solve
-/// backwards").
-///
-/// # Errors
-/// `InvalidConfig` for a string of another shape.
-pub(crate) fn swapped(spec: &str, k: usize) -> Result<String> {
-    let shape = || Error::config(format!("nevpt2 PC reverse: {spec} is not \"A,B->O\""));
-    let (ins, out) = spec.split_once("->").ok_or_else(shape)?;
-    let (a, b) = ins.split_once(',').ok_or_else(shape)?;
-    Ok(match k {
-        0 => format!("{out},{b}->{a}"),
-        1 => format!("{out},{a}->{b}"),
-        _ => return Err(shape()),
-    })
 }
 
 /// The scratch of the einsum `spec` over operands of extents `a` and `b`

@@ -18,11 +18,11 @@ use super::phi::qd_phi_tangent;
 use super::qd_body::qd_adjoint_tangent;
 use super::sc::{Directions, Ends, Fields, Point, UNIT, Walks};
 use super::source::source_tangent;
+use crate::inputs::EnergyBars;
 use crate::nevpt2::adjoint::{Functional, read};
 #[cfg(doc)]
 use crate::nevpt2::qd_adjoint::qd_adjoint;
 use crate::nevpt2::qd_adjoint::{self, Handoff, QdAdjoint, QdBuilt, own_len};
-use crate::nevpt2::sc_adjoint::EnergyBars;
 use crate::nevpt2::tangent::{QdOutputs, qd_builders_tangent, qd_outputs_len};
 use crate::nevpt2::zc;
 

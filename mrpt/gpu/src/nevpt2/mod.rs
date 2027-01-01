@@ -2,12 +2,12 @@
 //! over the SCF's `EriManager` and its aux set, on gpu0: the port of
 //! `cpp-final:src/nevpt2`, `docs/nevpt2/nevpt2.tex` its derivation.
 //!
-//! Its integrals and intermediates are the crate's
-//! ([`crate::integrals`], [`crate::intermediates`]), CASPT2's too, and
-//! its classes [`crate::class`]'s.
+//! Its inputs, integrals and intermediates are the crate's
+//! ([`crate::inputs`], [`crate::integrals`], [`crate::intermediates`]),
+//! CASPT2's too, and its classes [`crate::class`]'s.
 //!
-//! - **Strongly contracted NEVPT2** ([`sc`]): a state's inputs, and its
-//!   eight classes and their total, each walked over its slabs in batches,
+//! - **Strongly contracted NEVPT2** ([`sc`]): a state's eight
+//!   classes and their total, each walked over its slabs in batches,
 //!   a given width or the widest its scratch holds, and finished on the
 //!   host as PySCF's `_norm_to_energy`.
 //! - **Strongly contracted NEVPT2 backwards** ([`sc_adjoint`]): a class

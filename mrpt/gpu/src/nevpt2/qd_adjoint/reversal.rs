@@ -7,7 +7,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut};
 use fb_recipes::einsum::{Block, permute};
 
-use super::super::sc_adjoint::{einsum_adjoint, einsum_adjoint_scratch};
+use crate::intermediates::adjoint::{einsum_adjoint, einsum_adjoint_scratch};
 use crate::intermediates::{F3AC_REVERSED, F3CA_REVERSED, Op, einsum, reversed_f3_scratch};
 
 /// The ordered pairs (bra, ket), bra ≠ ket, of `n` roots in row-major

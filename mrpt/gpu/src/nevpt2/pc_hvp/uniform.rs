@@ -58,13 +58,12 @@ use fb_core_gpu::device::{
 
 use super::super::pc::dispatch;
 use super::super::pc_adjoint::{Held, HeldPool};
-use super::super::sc::EnergyInputs;
-use super::super::sc_adjoint::EnergyBars;
 use super::algebra::put;
 use super::energy::Rotation;
 use super::frame_turn::FrameTurn;
 #[cfg(doc)]
 use super::uniform_slabs::uniform_hvp_scratch;
+use crate::inputs::{EnergyBars, EnergyInputs};
 mod given;
 mod lends;
 mod tangent;

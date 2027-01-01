@@ -11,10 +11,11 @@ use fb_core_gpu::turn_read;
 
 #[cfg(doc)]
 use super::classes::{fixed, fixed_into};
-use super::helpers::dispatch;
-use super::sc::{EnergyInputs, NUMERICAL_ZERO, one_function};
+use super::sc::{NUMERICAL_ZERO, one_function};
 use crate::class::Class;
+use crate::inputs::EnergyInputs;
 use crate::integrals::Counts;
+use crate::intermediates::adjoint::dispatch;
 
 /// What a class's finish backwards is seeded with.
 #[derive(Clone, Copy)]

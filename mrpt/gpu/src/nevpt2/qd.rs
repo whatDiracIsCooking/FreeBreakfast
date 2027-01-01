@@ -40,7 +40,8 @@ use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::device::{DeviceSlice, Part};
 
-use super::sc::{ClassEnergies, ClassEnergy, EnergyInputs};
+use super::sc::{ClassEnergies, ClassEnergy};
+use crate::inputs::EnergyInputs;
 
 mod pc;
 mod sc;

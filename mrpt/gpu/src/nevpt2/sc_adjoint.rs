@@ -23,7 +23,6 @@
 //!
 //! # The modules
 //!
-//! - `bars`: [`EnergyBars`].
 //! - `classes`: [`class_energy_adjoint`], [`class_energies_adjoint`] and
 //!   their other forms, their scratch and "The batch".
 //! - `couplings`: [`sc_effective_hamiltonian_adjoint`] and its seeds'
@@ -31,28 +30,25 @@
 //! - `back`: one class's walk, Sijrs's and a one-function class's η,
 //!   under "The walk backwards"; `finish` is its finish on the host and
 //!   `helpers` what the walks share.
-//! - `sweep`: the intermediates backwards.
-//! - `einsum_bars`: one term's adjoint, under "The einsum's adjoint".
+//!
+//! The intermediates backwards, and one term's adjoint under "The einsum's
+//! adjoint", are `crate::intermediates::adjoint`'s.
 
-#[cfg(doc)]
-use super::sc::EnergyInputs;
 use super::{qd, sc};
+#[cfg(doc)]
+use crate::inputs::{EnergyBars, EnergyInputs};
 #[cfg(doc)]
 use crate::integrals::slab_adjoint;
 
 mod back;
-mod bars;
 mod classes;
 mod couplings;
-mod einsum_bars;
 mod finish;
 mod helpers;
-mod sweep;
 #[cfg(test)]
 pub(super) mod tests;
 
 pub(super) use back::Back;
-pub use bars::EnergyBars;
 pub use classes::{
     adjoint_scratch, class_energies_adjoint, class_energies_adjoint_scratch, class_energy_adjoint,
 };
@@ -65,8 +61,4 @@ pub use couplings::{
     sc_effective_hamiltonian_adjoint_seeds, sc_effective_hamiltonian_adjoint_seeds_host,
     sc_effective_hamiltonian_adjoint_seeds_scratch,
 };
-pub(crate) use einsum_bars::{einsum_adjoint, einsum_adjoint_scratch};
-pub(super) use einsum_bars::{term_adjoint, term_adjoint_scratch};
 pub(super) use finish::{Report, Seed, onto_energies, takes_one_function};
-pub(crate) use helpers::{offsets, whole_mut};
-pub(crate) use sweep::{builds_adjoint, rows_adjoint_scratch};

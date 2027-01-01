@@ -60,14 +60,13 @@ use super::super::pc_adjoint::{
     Held, HeldField, adjoint_scratch, class_matrices_scratch, matrices_len,
     pc_effective_hamiltonian_adjoint_scratch,
 };
-use super::super::sc::EnergyInputs;
-use super::super::sc_adjoint::EnergyBars;
 #[cfg(doc)]
 use super::super::sc_hvp::shift;
 use super::super::sc_hvp::shifted_lens;
 use super::algebra::algebra_len;
 use super::body::class_couplings_hvp_at;
 use crate::class::{Batch, Class, sizes};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{Counts, MoBlocks};
 
 /// The classes [`class_energy_hvp_at`] takes: every class with a solve.

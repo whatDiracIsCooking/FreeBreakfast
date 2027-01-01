@@ -25,9 +25,10 @@ use fb_core_gpu::device::{
 };
 
 use super::super::adjoint::read;
-use super::super::sc::{self, EnergyInputs, Plan, fit, slab_dims};
+use super::super::sc::{self, Plan, fit, slab_dims};
 use super::{Blocks, CLASSES, block, check, has, parts, rho, rho_len, rho_work, slot};
 use crate::class::{Batch, Class};
+use crate::inputs::EnergyInputs;
 use crate::integrals::{BlockSource, Counts, slab};
 use crate::intermediates::{einsum, einsum_scratch};
 
@@ -156,7 +157,7 @@ pub fn sc_scratch(counts: &Counts, states: usize, batch: Batch) -> Result<(usize
 /// use fb_mrpt::integrals::{Counts, MoBlocks};
 /// use fb_mrpt::nevpt2::nac::sc_pt2_transition_density;
 /// use fb_mrpt::class::Batch;
-/// use fb_mrpt::nevpt2::sc::EnergyInputs;
+/// use fb_mrpt::inputs::EnergyInputs;
 ///
 /// // Two states' coupling density at T = ½ (e_0 e_1ᵀ − e_1 e_0ᵀ).
 /// fn two_states(

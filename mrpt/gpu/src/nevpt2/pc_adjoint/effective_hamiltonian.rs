@@ -54,11 +54,11 @@ use super::one_class::{Bra, Ket, none, reverse};
 use super::plan::with_bras;
 use super::walk_back::{self, Of, Out};
 use crate::class::{Batch, Class};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{BlockSource, Counts, LambdaTarget};
 use crate::nevpt2::pc::{ClassEnergies, ClassEnergy};
 use crate::nevpt2::qd::states;
-use crate::nevpt2::sc::EnergyInputs;
-use crate::nevpt2::sc_adjoint::{self, EnergyBars, Seed, joined, transition_len};
+use crate::nevpt2::sc_adjoint::{self, Seed, joined, transition_len};
 
 /// Returns the `(device, pinned)` doubles of scratch
 /// [`pc_effective_hamiltonian_adjoint`] takes over `counts` for `states`
@@ -182,8 +182,8 @@ pub fn pc_effective_hamiltonian_adjoint_seeds_scratch(
 /// use fb_mrpt::nevpt2::pc::ClassEnergies;
 /// use fb_mrpt::nevpt2::pc_adjoint::pc_effective_hamiltonian_adjoint;
 /// use fb_mrpt::class::Batch;
-/// use fb_mrpt::nevpt2::sc::EnergyInputs;
-/// use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
+/// use fb_mrpt::inputs::EnergyInputs;
+/// use fb_mrpt::inputs::EnergyBars;
 ///
 /// // A state's energy at W = u uᵀ: each pair's bars kept as they come.
 /// #[expect(clippy::too_many_arguments)]

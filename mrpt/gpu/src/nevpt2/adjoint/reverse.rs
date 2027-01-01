@@ -20,9 +20,10 @@
 //!    frozen columns' and elements' zero.
 //! 2. **The table backwards**, the last build first, so a bar is whole
 //!    before its own terms run: each term's operand bars by the einsum's
-//!    adjoint (`super::sc_adjoint`, "The einsum's adjoint": the output and
-//!    the operand swapping roles, a trace scattered onto its diagonal
-//!    through δ, a batched dot by its pieces), each scaled as forward; then
+//!    adjoint (`crate::intermediates::adjoint`, "The einsum's adjoint":
+//!    the output and the operand swapping roles, a trace scattered onto its
+//!    diagonal through δ, a batched dot by its pieces), each scaled as
+//!    forward; then
 //!    the output's bar onto h̄ at the block or the diagonal it started
 //!    from. dm1 and dm2 fold into dm3 here, by the traces' adjoints.
 //! 3. **B_cc's diagonal's bar** onto B_cc's, on its diagonal.
@@ -67,9 +68,9 @@ use super::layout::{Built, Holds, Shape, cut};
 use super::stage::{StreamedSeed, WalkStage, over_stage};
 use super::table::{Field, Field as F};
 use super::tile::{rows, tile_of};
+use crate::inputs::EnergyBars;
 use crate::integrals::{BHost, HostBlock, MoBlocks, Streamed, StreamedBars, streamed_scratch};
 use crate::nevpt2::sc::ClassEnergies;
-use crate::nevpt2::sc_adjoint::EnergyBars;
 
 /// The run `read` of `runs` to read and the run `write` to add onto, two
 /// different runs.

@@ -1,7 +1,7 @@
 //! Runs a class's intermediates backwards, each row of each one's table
 //! against its bar.
 //!
-//! **The intermediates backwards** last, the last built first: each row of
+//! **The intermediates backwards**, the last built first: each row of
 //! each one's table ([`crate::intermediates`]) taken against its bar by
 //! the einsum's adjoint onto `h1e`'s, `h2e`'s, the RDMs', f3ca's, f3ac's
 //! and the intermediates' it reads, so a bar is whole before its own rows
@@ -16,16 +16,15 @@ use fb_core_gpu::device::{
     DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut, split_at_mut,
 };
 
-use super::bars::EnergyBars;
 use super::einsum_bars::{einsum_adjoint, einsum_adjoint_scratch};
 use super::helpers::{offsets, whole_mut};
-use super::sc::EnergyInputs;
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::intermediates::{Intermediate, Op, Row, einsum, einsum_scratch, terms};
 
 /// The intermediates `built` backwards, the last built first (the
-/// module's "The walk backwards"): each row of each one's table against
-/// its bar, onto `bars`' `h1e`, `h2e` and RDMs and the intermediates'
-/// bars `made_bars` it reads. Enqueue-only.
+/// module's "The intermediates backwards"): each row of each one's table
+/// against its bar, onto `bars`' `h1e`, `h2e` and RDMs and the
+/// intermediates' bars `made_bars` it reads. Enqueue-only.
 #[expect(
     clippy::too_many_arguments,
     reason = "the intermediates and their bars, the state's bars and the scratch"

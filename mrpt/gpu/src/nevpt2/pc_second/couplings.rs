@@ -16,10 +16,9 @@ use super::super::pc::{dispatch, relative_cut};
 use super::super::pc_adjoint::{Held, HeldField, matrices_len, transition_matrices_len};
 use super::super::pc_hvp::{ENTRY, Rotation, algebra_len, put_with, rows_len};
 use super::super::pc_lift::kept_refusal;
-use super::super::sc::EnergyInputs;
-use super::super::sc_adjoint::EnergyBars;
 use super::super::sc_hvp::{line_step, shifted_lens};
 use crate::class::{Batch, Class, shares, sizes, tuples};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{Counts, MoBlocks};
 
 /// Runs [`class_energy_second`] of the ket `inputs` at its weight `W̄_JJ`

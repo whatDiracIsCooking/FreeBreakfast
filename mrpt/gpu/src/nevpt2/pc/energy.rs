@@ -40,13 +40,14 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, syevd_lwork,
 };
 
-use super::super::sc::{self, EnergyInputs};
+use super::super::sc;
 use super::plan::{fit, plan};
 use super::walk::{Entry, Walk};
 use super::{ClassEnergies, ClassEnergy};
 #[cfg(doc)]
 use super::{class_energies_scratch, scratch};
 use crate::class::{Batch, Class, sizes, tuples};
+use crate::inputs::EnergyInputs;
 use crate::integrals::{BlockSource, Counts};
 
 /// Returns the PC energy, cut and amplitudes of `class` for the state

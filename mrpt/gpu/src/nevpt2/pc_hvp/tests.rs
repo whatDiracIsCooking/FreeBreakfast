@@ -41,10 +41,9 @@ use fb_io::npy::read_npy;
 
 use super::{Pair, Rotation, class_couplings_hvp_at, each_tuple, hvp_scratch, pair_closed};
 use crate::class::{Batch, Class};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{Counts, MoBlocks};
 use crate::nevpt2::pc_adjoint::{Held, class_energy_walk, matrices_len};
-use crate::nevpt2::sc::EnergyInputs;
-use crate::nevpt2::sc_adjoint::EnergyBars;
 
 /// The allocation record: this binary's allocations are noted, and a
 /// watch sees its own thread's.

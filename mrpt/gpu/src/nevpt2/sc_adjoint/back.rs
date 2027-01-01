@@ -46,13 +46,13 @@ use fb_core_gpu::turn_read;
 use fb_recipes::divide_t1;
 use fb_recipes::einsum::{Block, permute};
 
-use super::bars::EnergyBars;
 #[cfg(doc)]
 use super::classes::sijrs_along;
 use super::finish::{Seed, onto_energies};
-use super::helpers::dispatch;
-use super::sc::{ClassEnergy, EnergyInputs};
+use super::sc::ClassEnergy;
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{BlockSource, Counts, ExtBlock, LambdaTarget, slab, slab_adjoint};
+use crate::intermediates::adjoint::dispatch;
 
 mod class;
 

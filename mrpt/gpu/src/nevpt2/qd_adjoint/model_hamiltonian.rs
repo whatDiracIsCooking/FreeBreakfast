@@ -11,10 +11,9 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::super::pc;
 use super::super::pc_adjoint::uniform_class_adjoint;
-use super::super::sc::EnergyInputs;
-use super::super::sc_adjoint::EnergyBars;
 use super::adjoint::{put, read};
 use crate::class::{Batch, Class};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{BlockSource, LambdaTarget};
 
 /// Returns the model-space Hamiltonian over the n × n `pairs`, n × n

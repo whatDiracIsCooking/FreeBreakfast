@@ -104,8 +104,9 @@ use fb_core::error_handling::Result;
 use fb_recipes::einsum::Block;
 
 #[cfg(doc)]
-use crate::nevpt2::sc::EnergyInputs;
+use crate::inputs::EnergyInputs;
 
+pub(crate) mod adjoint;
 mod batched;
 mod builds;
 mod lowered;

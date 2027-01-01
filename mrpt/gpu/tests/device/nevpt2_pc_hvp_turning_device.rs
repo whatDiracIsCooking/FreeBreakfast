@@ -45,11 +45,11 @@ use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::class::{Batch, Class};
+use fb_mrpt::inputs::EnergyBars;
 use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::pc::{ClassEnergies, class_energies, class_energies_scratch};
 use fb_mrpt::nevpt2::pc_adjoint::{Held, class_energy_walk, matrices_len};
 use fb_mrpt::nevpt2::pc_hvp::{Rotation, class_energy_hvp_at, hvp_scratch};
-use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
 
 use crate::common::fd;
 use crate::common::qd_point::{

@@ -11,18 +11,18 @@ use fb_core_gpu::device::{
 use fb_core_gpu::scope;
 
 use super::back::{Back, Seeded};
-use super::bars::EnergyBars;
 #[cfg(doc)]
 use super::classes::{adjoint_scratch, class_energies_adjoint_scratch};
 use super::classes::{reverse_plan, reverse_seeds, run};
 use super::finish::Seed;
-use super::helpers::whole_mut;
 use super::qd::{eight, states};
 use super::sc::{
-    ClassEnergies, ClassEnergy, EnergyInputs, class_energies_scratch, class_energy_into, perturbers,
+    ClassEnergies, ClassEnergy, class_energies_scratch, class_energy_into, perturbers,
 };
 use crate::class::{Batch, Class};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{BlockSource, Counts, LambdaTarget};
+use crate::intermediates::adjoint::whole_mut;
 
 /// Returns the `(device, pinned)` doubles of scratch
 /// [`sc_effective_hamiltonian_adjoint`] takes over `counts` at `batch`.
@@ -193,8 +193,10 @@ pub fn sc_effective_hamiltonian_adjoint_seeds_host(
 /// use fb_core_gpu::device::GpuResources;
 /// use fb_mrpt::integrals::{Counts, MoBlocks};
 /// use fb_mrpt::class::Batch;
-/// use fb_mrpt::nevpt2::sc::{ClassEnergies, EnergyInputs};
-/// use fb_mrpt::nevpt2::sc_adjoint::{EnergyBars, sc_effective_hamiltonian_adjoint};
+/// use fb_mrpt::inputs::EnergyInputs;
+/// use fb_mrpt::nevpt2::sc::ClassEnergies;
+/// use fb_mrpt::inputs::EnergyBars;
+/// use fb_mrpt::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint;
 ///
 /// // A state's energy at W = u uᵀ: each pair's bars kept as they come.
 /// #[expect(clippy::too_many_arguments)]

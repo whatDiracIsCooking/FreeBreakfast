@@ -76,8 +76,7 @@ use super::sigma_ta::{
 };
 use super::{Inputs, Space};
 use crate::class::Class;
-use crate::nevpt2::pc_adjoint::swapped;
-use crate::nevpt2::sc_adjoint::whole_mut;
+use crate::intermediates::adjoint::{swapped, whole_mut};
 
 /// The contraction onto S̄ of the raw amplitudes its two labels index.
 const ONTO_METRIC: &str = "ta,tb->ab";

@@ -72,13 +72,12 @@ use super::w_checks::uniform_w;
 use super::{
     Adjoints, GPU0, Point, QdGiven, QdLagrangian, Response, Seed, Solved, Tenants, not_streamed,
 };
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{Streamed, StreamedBars};
 use crate::nevpt2::adjoint::{
     BMo, BPieces, BRead, LambdaAt, LambdaMo, WalkOnto, WalkStage, lent, other_target,
 };
 use crate::nevpt2::qd_adjoint::{self, Handoff, QdBuilt};
-use crate::nevpt2::sc::EnergyInputs;
-use crate::nevpt2::sc_adjoint::EnergyBars;
 
 mod seeds;
 

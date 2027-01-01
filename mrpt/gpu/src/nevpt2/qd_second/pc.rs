@@ -32,14 +32,15 @@ use fb_core_gpu::scope;
 
 use super::{Scratch, TraceLine, sijrs_second_at_trace};
 use crate::class::{Batch, Class};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{Counts, MoBlocks};
 use crate::nevpt2::pc_adjoint::{Held, HeldField, matrices_len, transition_matrices_len};
 use crate::nevpt2::pc_hvp::{Rotation, couplings_hvp_scratch};
 use crate::nevpt2::pc_lift::kept_refusal;
 use crate::nevpt2::pc_second::class_couplings_second;
 use crate::nevpt2::qd::states;
-use crate::nevpt2::sc::{EnergyInputs, walked};
-use crate::nevpt2::sc_adjoint::{EnergyBars, joined, transition_len};
+use crate::nevpt2::sc::walked;
+use crate::nevpt2::sc_adjoint::{joined, transition_len};
 use crate::nevpt2::sc_second::second_scratch;
 
 const PC_WHO: &str = "nevpt2::pc_effective_hamiltonian_second";

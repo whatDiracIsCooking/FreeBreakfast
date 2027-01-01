@@ -16,10 +16,11 @@ use fb_core_gpu::scope;
 use super::class_energy_hvp;
 use super::{LINE, Line, Rounding, line_step, moved, shift, shifted_lens};
 use crate::class::{Batch, Class};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{Counts, MoBlocks};
-use crate::nevpt2::sc::{ClassEnergy, EnergyInputs, NUMERICAL_ZERO, perturbers, walked};
+use crate::nevpt2::sc::{ClassEnergy, NUMERICAL_ZERO, perturbers, walked};
 use crate::nevpt2::sc_adjoint::{
-    EnergyBars, Report, Seed, fixed_into, reverse, sijrs_along, takes_one_function,
+    Report, Seed, fixed_into, reverse, sijrs_along, takes_one_function,
 };
 use crate::nevpt2::sc_second::{Along, Pass};
 

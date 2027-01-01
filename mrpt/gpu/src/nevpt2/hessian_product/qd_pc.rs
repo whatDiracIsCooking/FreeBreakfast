@@ -49,6 +49,7 @@ use super::qd_sc::qd_sc_hessian_product_scratch;
 use super::qd_sc::{qd_product_fixed, qd_product_set};
 use super::sc::{Directions, Ends, Lens, Point, Sets, Walks, product_len};
 use crate::class::{Batch, Class};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{Counts, MoBlocks};
 use crate::nevpt2::adjoint::Functional;
 use crate::nevpt2::pc_adjoint::{
@@ -63,8 +64,7 @@ use crate::nevpt2::qd_hvp::{
     PcQdLifts, pc_effective_hamiltonian_hvp, pc_effective_hamiltonian_hvp_scratch,
     pc_effective_hamiltonian_lifts, pc_effective_hamiltonian_lifts_scratch,
 };
-use crate::nevpt2::sc::EnergyInputs;
-use crate::nevpt2::sc_adjoint::{EnergyBars, Seed, joined, reverse as sc_reverse, transition_len};
+use crate::nevpt2::sc_adjoint::{Seed, joined, reverse as sc_reverse, transition_len};
 use crate::nevpt2::{pc, pc_adjoint, zc};
 
 /// What [`qd_pc_hessian_product`] returns beside the product.

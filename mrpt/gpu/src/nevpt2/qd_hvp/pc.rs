@@ -63,6 +63,7 @@ use self::lifts::{Lengths, LiftTenants, Lifts, lift_extents};
 use super::multipliers::Dotted;
 use super::walk_parts::{SijrsLine, in_dispatch, sijrs_at_trace};
 use crate::class::{Batch, Class};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{Counts, MoBlocks};
 use crate::nevpt2::pc_adjoint::{Held, HeldField, matrices_len, transition_matrices_len};
 use crate::nevpt2::pc_hvp::{Rotation, class_couplings_hvp_at, couplings_hvp_scratch};
@@ -70,8 +71,8 @@ use crate::nevpt2::pc_hvp::{Rotation, class_couplings_hvp_at, couplings_hvp_scra
 use crate::nevpt2::pc_lift::class_couplings_lift;
 use crate::nevpt2::pc_lift::{LIFT_OVERLAP, Lift, kept_refusal, lift_scratch};
 use crate::nevpt2::qd::states;
-use crate::nevpt2::sc::{EnergyInputs, walked};
-use crate::nevpt2::sc_adjoint::{EnergyBars, joined, transition_len};
+use crate::nevpt2::sc::walked;
+use crate::nevpt2::sc_adjoint::{joined, transition_len};
 
 mod lifts;
 
@@ -164,8 +165,8 @@ pub fn pc_effective_hamiltonian_hvp_scratch(
 /// use fb_mrpt::nevpt2::pc_adjoint::Held;
 /// use fb_mrpt::nevpt2::qd_hvp::pc_effective_hamiltonian_hvp;
 /// use fb_mrpt::class::Batch;
-/// use fb_mrpt::nevpt2::sc::EnergyInputs;
-/// use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
+/// use fb_mrpt::inputs::EnergyInputs;
+/// use fb_mrpt::inputs::EnergyBars;
 ///
 /// // Two states' product at W = u uᵀ and the default floor along one
 /// // direction, each pair's transition bars' tangent kept as it comes.

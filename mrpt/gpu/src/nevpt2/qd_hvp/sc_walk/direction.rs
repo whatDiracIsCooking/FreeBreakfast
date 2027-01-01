@@ -9,6 +9,7 @@ use fb_core_gpu::scope;
 
 use super::{Base, Tenants, Walk, lent, rows, view};
 use crate::class::Class;
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::MoBlocks;
 use crate::nevpt2::pc_adjoint::Report as Lender;
 use crate::nevpt2::qd_adjoint::off_diagonal;
@@ -18,10 +19,8 @@ use crate::nevpt2::qd_hvp::multipliers::{
 };
 use crate::nevpt2::qd_hvp::sc::QdEmptyReport;
 use crate::nevpt2::qd_hvp::walk_parts::{SijrsLine, pair_rungs_into, sijrs_at_trace, with_pair};
-use crate::nevpt2::sc::{ClassEnergy, EnergyInputs};
-use crate::nevpt2::sc_adjoint::{
-    EnergyBars, Report, Seed, fixed_into, joined, reverse_into, transition_len,
-};
+use crate::nevpt2::sc::ClassEnergy;
+use crate::nevpt2::sc_adjoint::{Report, Seed, fixed_into, joined, reverse_into, transition_len};
 use crate::nevpt2::sc_hvp::{
     DEFECT, EmptyReport, LINE, Line, line_step, partner_scores_into, rungs_into,
 };

@@ -61,10 +61,10 @@ use fb_core_gpu::turn_read;
 use super::classes::{fill_rows, front_len, rows_len, rows_scratch, zeros_len};
 use super::{CLASSES, Canonical, Inputs, Solution, Space};
 use crate::class::{self, Batch, Class};
+use crate::inputs::EnergyInputs;
 use crate::integrals::Counts;
 use crate::nevpt2::pc;
 use crate::nevpt2::qd::{heff as heff_eigen, pc_effective_hamiltonian};
-use crate::nevpt2::sc::EnergyInputs;
 
 /// The doubles [`model_dm1`] takes on the device and on the host: one
 /// `n_act²` transition dm1 for each pair I ≤ J of `roots`.

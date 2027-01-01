@@ -53,12 +53,11 @@ use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_mrpt::class::Class;
+use fb_mrpt::inputs::{EnergyBars, EnergyInputs};
 use fb_mrpt::integrals::{Counts, MoBlocks};
 use fb_mrpt::nevpt2::adjoint::builders;
 use fb_mrpt::nevpt2::pc_adjoint::{Held as Base, adjoint_scratch, class_energy_walk};
 use fb_mrpt::nevpt2::pc_lift::{Lift, class_lift, lift_scratch};
-use fb_mrpt::nevpt2::sc::EnergyInputs;
-use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;

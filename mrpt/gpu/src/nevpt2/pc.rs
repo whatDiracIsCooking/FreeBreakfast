@@ -76,12 +76,12 @@
 use fb_core::error_handling::{Error, Result};
 
 #[cfg(doc)]
-use super::sc::EnergyInputs;
-#[cfg(doc)]
 use crate::class::Batch;
 use crate::class::Class;
 #[cfg(test)]
 use crate::class::{sizes, tuples};
+#[cfg(doc)]
+use crate::inputs::EnergyInputs;
 use crate::integrals::Counts;
 use crate::intermediates::Intermediate;
 #[cfg(doc)]

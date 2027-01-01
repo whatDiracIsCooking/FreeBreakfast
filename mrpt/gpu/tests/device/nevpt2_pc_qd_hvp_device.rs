@@ -59,6 +59,7 @@ use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, Stream, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::class::{Batch, Class};
+use fb_mrpt::inputs::{EnergyBars, EnergyInputs};
 use fb_mrpt::integrals::{Counts, MoBlocks};
 use fb_mrpt::nevpt2::pc::ClassEnergies;
 use fb_mrpt::nevpt2::pc_adjoint::{
@@ -67,8 +68,6 @@ use fb_mrpt::nevpt2::pc_adjoint::{
 };
 use fb_mrpt::nevpt2::pc_hvp::{Rotation, class_energy_hvp_at, couplings_hvp_scratch};
 use fb_mrpt::nevpt2::qd_hvp::{pc_effective_hamiltonian_hvp, pc_effective_hamiltonian_hvp_scratch};
-use fb_mrpt::nevpt2::sc::EnergyInputs;
-use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
 use fb_mrpt::nevpt2::sc_hvp;
 
 use crate::common;

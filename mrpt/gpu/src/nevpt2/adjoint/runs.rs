@@ -36,10 +36,10 @@ use super::reverse::{read_write, whole};
 use super::table::{Build, Field, Field as F, Space, Term, dot, term};
 use super::tile::rows;
 use crate::integrals::LambdaRows;
-use crate::intermediates::{einsum, einsum_scratch, quadratic, quadratic_scratch};
-use crate::nevpt2::sc_adjoint::{
+use crate::intermediates::adjoint::{
     einsum_adjoint, einsum_adjoint_scratch, term_adjoint, term_adjoint_scratch,
 };
+use crate::intermediates::{einsum, einsum_scratch, quadratic, quadratic_scratch};
 
 /// Where a core-row term's output lies against the run of rows `[j0,
 /// j0 + n)`: whole, its share summed over the run; its elements `j0..`

@@ -22,9 +22,10 @@ use super::body::Spares;
 #[cfg(doc)]
 use super::body::adjoint_tangent;
 use super::qd_body::{QD_WHO, add_onto, fold, keep_pair};
+use crate::inputs::EnergyBars;
 use crate::nevpt2::adjoint::{Built, Field, Field as F, Functional, Shape, read, tile_of, whole};
 use crate::nevpt2::qd_adjoint::{self, Handoff, QdBuilt, off_diagonal, own_len, traces_adjoint};
-use crate::nevpt2::sc_adjoint::{EnergyBars, transition_len};
+use crate::nevpt2::sc_adjoint::transition_len;
 use crate::nevpt2::tangent::QdOutputs;
 
 /// What a QD sweep reads: the functional, the roots at their weights, one

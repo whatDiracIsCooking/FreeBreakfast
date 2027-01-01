@@ -19,10 +19,11 @@ use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMu
 
 use super::sc_walk::{Lines, Point, Sinks, partnered};
 use crate::class::{Batch, Class};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{Counts, MoBlocks};
 use crate::nevpt2::pc_adjoint::HeldPool;
-use crate::nevpt2::sc::{ClassEnergies, EnergyInputs, perturbers, walked};
-use crate::nevpt2::sc_adjoint::{EnergyBars, transition_len};
+use crate::nevpt2::sc::{ClassEnergies, perturbers, walked};
+use crate::nevpt2::sc_adjoint::transition_len;
 #[cfg(doc)]
 use crate::nevpt2::sc_hvp::Rounding;
 use crate::nevpt2::sc_hvp::{EmptyReport, class_energies_hvp_scratch};
@@ -91,8 +92,9 @@ pub fn sc_effective_hamiltonian_hvp_scratch(
 /// use fb_mrpt::integrals::{Counts, MoBlocks};
 /// use fb_mrpt::nevpt2::qd_hvp::sc_effective_hamiltonian_hvp;
 /// use fb_mrpt::class::Batch;
-/// use fb_mrpt::nevpt2::sc::{ClassEnergies, EnergyInputs};
-/// use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
+/// use fb_mrpt::inputs::EnergyInputs;
+/// use fb_mrpt::nevpt2::sc::ClassEnergies;
+/// use fb_mrpt::inputs::EnergyBars;
 ///
 /// // Two states' product at W = u uᵀ along one direction, each pair's
 /// // transition bars' tangent kept as it comes.

@@ -62,6 +62,7 @@ use fb_recipes::einsum::{Block, permute};
 
 mod stages;
 
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::MoBlocks;
 #[cfg(doc)]
 use crate::nevpt2::adjoint::sc_adjoint;
@@ -69,8 +70,7 @@ use crate::nevpt2::adjoint::{Built, Field, Functional, Shape, read};
 use crate::nevpt2::hessian_product::phi_tangent_scratch;
 #[cfg(doc)]
 use crate::nevpt2::hessian_product::{adjoint_tangent, phi_tangent, source_tangent};
-use crate::nevpt2::sc::{ClassEnergies, EnergyInputs};
-use crate::nevpt2::sc_adjoint::EnergyBars;
+use crate::nevpt2::sc::ClassEnergies;
 #[cfg(doc)]
 use crate::nevpt2::sc_hvp::class_energies_hvp_partnered;
 #[cfg(doc)]

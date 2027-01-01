@@ -10,7 +10,7 @@ use fb_core_gpu::device::{
 use fb_core_gpu::{scope, turn_read};
 use fb_recipes::einsum::{Block, permute};
 
-use super::super::sc::{EnergyInputs, without_overlap};
+use super::super::sc::without_overlap;
 use super::energy::Amplitudes;
 use super::finish::{couple, finish_over};
 use super::poles::Poles;
@@ -19,6 +19,7 @@ use super::{ClassEnergy, h1e_v_dims, matrices, transition_matrices};
 use crate::class::{
     Class, n1, one_body, shares, sizes, slab_dims, t_dims, t1_dims, tuples, walked, y_dims,
 };
+use crate::inputs::EnergyInputs;
 use crate::integrals::{BlockSource, Counts, slab};
 use crate::intermediates::{Intermediate, einsum, make};
 

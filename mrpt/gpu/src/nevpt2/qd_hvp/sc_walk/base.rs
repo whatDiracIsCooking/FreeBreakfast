@@ -9,6 +9,7 @@ use fb_core_gpu::scope;
 
 use super::{Base, Point, Tenants, Walk, lent, rows};
 use crate::class::Class;
+use crate::inputs::EnergyBars;
 use crate::nevpt2::pc_adjoint::Report as Lender;
 use crate::nevpt2::qd::eight;
 use crate::nevpt2::qd_adjoint::off_diagonal;
@@ -16,7 +17,7 @@ use crate::nevpt2::qd_hvp::multipliers::{Fixed, amplitudes_into};
 use crate::nevpt2::qd_hvp::sc::WHO;
 use crate::nevpt2::qd_hvp::walk_parts::{ZERO, with_pair};
 use crate::nevpt2::sc::{ClassEnergies, ClassEnergy, perturbers, walked};
-use crate::nevpt2::sc_adjoint::{EnergyBars, Report, Seed, fixed_into, joined, reverse_into};
+use crate::nevpt2::sc_adjoint::{Report, Seed, fixed_into, joined, reverse_into};
 use crate::nevpt2::sc_hvp::{Rounding, shifted_lens};
 
 impl<'a, S: DeviceSlice<f64>, R: Lender + Copy> Walk<'a, S, R> {

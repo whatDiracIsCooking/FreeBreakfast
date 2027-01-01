@@ -14,10 +14,10 @@ use fb_recipes::einsum::{Block, permute};
 use super::{
     Carved, Ends, Extents, Hosts, Line, LineWalks, Out, Room, UNIT, WEIGHTS, keep, runs, seed,
 };
+use crate::inputs::EnergyBars;
 use crate::nevpt2::adjoint::{Built, cut, sc_adjoint, symmetrize};
 use crate::nevpt2::hessian_product::{adjoint_tangent, phi_tangent, source_tangent};
 use crate::nevpt2::sc::{ClassEnergies, ClassEnergy};
-use crate::nevpt2::sc_adjoint::EnergyBars;
 use crate::nevpt2::tangent::{builders_second, builders_tangent};
 use crate::nevpt2::zc;
 

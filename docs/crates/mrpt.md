@@ -11,8 +11,9 @@ it is its own. The reference is each item's doc comment.
 | Crate or module | What |
 |---|---|
 | `fb_mrpt` | NEVPT2 and CASPT2 over a reference of `fb-mcscf`'s, a CASCI's or a CASSCF's, on one GPU's guard; its own crate because its dependents differ from `fb-mcscf`'s: it depends on `fb-mcscf` and takes no edge back, so a PT2 push selects `fb-mrpt` and `fb-steps` and none of `fb-mcscf`'s cases |
+| `fb_mrpt::inputs` | One state's arrays the classes read, `EnergyInputs`, and the bars a reverse walk adds onto, `EnergyBars` |
 | `fb_mrpt::integrals` | What both theories read of the fitted B: its MO blocks, the active `h2e` and the external slabs, a batch at a time, and their adjoints |
-| `fb_mrpt::intermediates` | The classes' RDM-only intermediates and the einsum they are written in |
+| `fb_mrpt::intermediates` | The classes' RDM-only intermediates and the einsum they are written in, each with its reverse |
 | `fb_mrpt::class` | The eight excitation classes, a walk's batch, and a class's layout |
 | `fb_mrpt::nevpt2` | The DF-NEVPT2, strongly and partially contracted and quasi-degenerate: the energy, and the gradient's, coupling's, Hessian's and cubic's pieces |
 | `fb_mrpt::caspt2` | The DF-CASPT2, safe Rust over `integrals`, `class` and `fb-mcscf`'s `canonical`. The energy: a state's or an average's Fock and E0, the classes and their couplings, the coupled solve, the state-specific, XMS, XDW and RMS results |
@@ -25,5 +26,6 @@ it is its own. The reference is each item's doc comment.
 ## What the two theories share
 
 Code that `nevpt2` and `caspt2` both use lives at the crate's top, in a
-module of its own beside `class`, `integrals` and `intermediates`. Neither
-theory's module names the other, and no module at the top names either.
+module of its own beside `class`, `inputs`, `integrals` and
+`intermediates`. Neither theory's module names the other, and no module at
+the top names either.

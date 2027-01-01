@@ -24,10 +24,10 @@ use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMu
 
 use super::{eight, omissions, states};
 use crate::class::{Batch, Class};
+use crate::inputs::EnergyInputs;
 use crate::integrals::{BlockSource, Counts};
 use crate::nevpt2::sc::{
-    ClassEnergies, ClassEnergy, EnergyInputs, class_energies_nearest, nearer, perturbers,
-    transition_norms,
+    ClassEnergies, ClassEnergy, class_energies_nearest, nearer, perturbers, transition_norms,
 };
 
 /// Returns the couplings of `pairs`, n × n entries row-major over the MO
@@ -58,7 +58,8 @@ use crate::nevpt2::sc::{
 /// use fb_mrpt::integrals::{Counts, MoBlocks};
 /// use fb_mrpt::nevpt2::qd::sc_effective_hamiltonian;
 /// use fb_mrpt::class::Batch;
-/// use fb_mrpt::nevpt2::sc::{ClassEnergies, EnergyInputs};
+/// use fb_mrpt::inputs::EnergyInputs;
+/// use fb_mrpt::nevpt2::sc::ClassEnergies;
 ///
 /// // The step's shape over two states: the diagonal, then the pair.
 /// fn two_states(

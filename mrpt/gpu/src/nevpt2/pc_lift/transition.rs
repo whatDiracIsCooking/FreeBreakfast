@@ -8,10 +8,10 @@ use fb_core_gpu::device::{DeviceSliceMut, HostSliceMut, Part, part, part_mut, sp
 
 use crate::class::{Class, n1, sizes};
 use crate::integrals::Counts;
+use crate::intermediates::adjoint::offsets;
 use crate::intermediates::{Intermediate, make};
 use crate::nevpt2::pc::{Walk, regroup_scratch, transition_matrices};
 use crate::nevpt2::sc::without_overlap;
-use crate::nevpt2::sc_adjoint::offsets;
 
 /// The doubles of scratch [`transition_metric`] takes for `class`: its
 /// intermediates, then the larger of their builds (hdm2's δ ⊗ δ among

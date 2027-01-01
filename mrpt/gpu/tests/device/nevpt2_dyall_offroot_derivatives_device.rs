@@ -29,12 +29,11 @@
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, Part, Stream, part, part_mut, split_at_mut};
 use fb_core_gpu::testing::{download, upload};
+use fb_mrpt::inputs::{EnergyBars, EnergyInputs};
 use fb_mrpt::intermediates::{
     Intermediate as I, make_transition, make_transition_adjoint, make_transition_tangent,
     transition_derivative_scratch,
 };
-use fb_mrpt::nevpt2::sc::EnergyInputs;
-use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
 
 use crate::common::fd::direction;
 use crate::common::qd_point::ledger;

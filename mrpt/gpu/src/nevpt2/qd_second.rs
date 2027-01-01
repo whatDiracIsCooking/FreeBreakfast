@@ -64,11 +64,12 @@ use fb_core_gpu::device::{
 use fb_core_gpu::scope;
 use fb_recipes::einsum::{Block, permute};
 
-use super::sc::{ClassEnergy, EnergyInputs, walked};
-use super::sc_adjoint::{EnergyBars, whole_mut};
+use super::sc::{ClassEnergy, walked};
 use super::sc_second::class_energy_second;
 use crate::class::{Batch, Class};
+use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{Counts, MoBlocks};
+use crate::intermediates::adjoint::whole_mut;
 
 mod jets;
 mod pc;

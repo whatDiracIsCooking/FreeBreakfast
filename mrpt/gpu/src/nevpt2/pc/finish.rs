@@ -4,9 +4,9 @@ use std::ops::Range;
 
 use fb_core::primitives::max_abs;
 
-use super::super::sc::EnergyInputs;
 use super::poles::Poles;
 use crate::class::{Class, tuples};
+use crate::inputs::EnergyInputs;
 use crate::integrals::Counts;
 
 /// One read's share of a class: its `y` rows (Srsi's exchange rows after
