@@ -50,10 +50,10 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 ///    symmetry gate, refused past 1e-8 (none under `[caspt2_response]
 ///    symmetry_gate = false`). Over a state average it is
 ///    [`Tenants::root_lagrangian`], at the root's own Fock in its frame
-///    ([`Tenants::root_frame`]), after every root's Z-vector where the
-///    weights are dynamic. Under `[caspt2] multistate = "xms"` it is
+///    ([`Tenants::root_frame`]). Under `[caspt2] multistate = "xms"` it is
 ///    [`Tenants::xms_forward`] once, then [`Tenants::xms_lagrangian`] at
-///    each state's W in the list's order, on the same tenants.
+///    each state's W in the list's order, on the same tenants. Where the
+///    weights are dynamic every root's Z-vector is solved first.
 ///
 /// [`Tenants::root_lagrangian`]: fb_mrpt::caspt2::lagrangian::Tenants::root_lagrangian
 /// [`Tenants::root_frame`]: fb_mrpt::caspt2::lagrangian::Tenants::root_frame

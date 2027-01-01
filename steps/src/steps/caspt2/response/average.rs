@@ -1,8 +1,8 @@
 //! What a state average of two roots or more adds to `caspt2_response`:
 //! of one root (`docs/caspt2_gradient.md`, "One root of a state average")
-//! its frame R_r and, at dynamic weights, every root's Z-vector
-//! (`nevpt2_response`'s `dynamic` module) on tenants of their own
-//! ([`Spans`]); and the root's part of the `Output`, or each multistate
+//! its frame R_r, and at dynamic weights, of a root or a multistate state,
+//! every root's Z-vector (`nevpt2_response`'s `dynamic` module), on tenants
+//! of their own ([`Spans`]); and the root's part of the `Output`, or each multistate
 //! state's ([`Average`]).
 
 use fb_core::error_handling::{Error, Result, Status};
@@ -32,8 +32,9 @@ use crate::steps::nevpt2::response::prelude::Point;
 
 /// The average's tenants of the step's scratch on gpu0.
 pub(super) struct Spans {
-    /// R_r, `n_mo²`.
-    frame: Span<f64>,
+    /// Of one root R_r, `n_mo²`; a multistate state runs in the average's
+    /// own frame.
+    frame: Option<Span<f64>>,
     /// At dynamic weights, G's and the roots' Z-vectors'.
     dynamic: Option<dynamic::Spans>,
     /// The core and the active orbitals' counts.
@@ -42,8 +43,7 @@ pub(super) struct Spans {
 
 impl Spans {
     /// After what `device` and `pinned` hold, over the reference `over` and
-    /// `count` packed pairs; none at one root or of a multistate form,
-    /// whose states run in the average's own frame.
+    /// `count` packed pairs; none at one root.
     ///
     /// # Errors
     /// [`dynamic::Spans::new`]'s.
@@ -56,10 +56,11 @@ impl Spans {
     ) -> Result<Option<Self>> {
         let (m, roots) = (shared.dims.n_ao, over.roots);
         let space = (over.space.n_core, over.space.n_act);
-        if roots < 2 || shared.options::<Caspt2Step>().multistate != Multistate::None {
+        if roots < 2 {
             return Ok(None);
         }
-        let frame = device.span(m * m);
+        let single = shared.options::<Caspt2Step>().multistate == Multistate::None;
+        let frame = single.then(|| device.span(m * m));
         let extents = (roots, over.dim(), count);
         let dynamic = dynamic::Spans::new(shared, (device, pinned), (m, space.1), extents)?;
         Ok(Some(Self {
@@ -82,7 +83,7 @@ impl Spans {
             integrals: (point.e_core, point.into),
         };
         Tenants {
-            frame: scratch.device(GPU0, self.frame),
+            frame: self.frame.map(|span| scratch.device(GPU0, span)),
             weighted: self.dynamic.map(|spans| (spans.carve(scratch), space)),
         }
     }
@@ -90,7 +91,8 @@ impl Spans {
 
 /// [`Spans`], carved.
 pub(super) struct Tenants<'l, 'i> {
-    pub(super) frame: DeviceScratch<'l, f64>,
+    /// Of one root, R_r.
+    pub(super) frame: Option<DeviceScratch<'l, f64>>,
     /// At dynamic weights, the roots' solves.
     pub(super) weighted: Option<Weighted<'l, 'i>>,
 }

@@ -7,7 +7,8 @@
 //!   `casscf_response`, and budgets dry: every electron, with the core
 //!   frozen, at either shift, with the symmetry gate off, and the water
 //!   cation's CAS(3,4); a root of two at equal, fixed and dynamic
-//!   weights; and one XMS state and two, at equal and fixed ones.
+//!   weights; and one XMS state, at equal and dynamic ones, and two at
+//!   fixed.
 //! - The step declares less scratch with the gate off, and with the core
 //!   frozen.
 //! - Refused at setup, each `InvalidConfig` naming its key: what
@@ -76,6 +77,13 @@ fn the_gradient_beside_caspt2_plans_caspt2_response_and_the_derivative_pass() {
         (
             "",
             format!("{CASSCF}nroots = 2\n[caspt2]\nmultistate = \"xms\"\n[gradient]\nroot = 1\n"),
+        ),
+        (
+            "",
+            format!(
+                "{CASSCF}nroots = 2\ndynamic_weights_beta = 3.0\n[caspt2]\n\
+                 multistate = \"xms\"\n[gradient]\nroot = 1\n"
+            ),
         ),
         (
             "",
@@ -167,13 +175,6 @@ fn each_refusal_names_its_key() {
             ["[gradient] root", "roots"],
         ),
         (
-            gradient(
-                &format!("{sa2}dynamic_weights_beta = 3.0\n"),
-                "multistate = \"xms\"\n",
-            ),
-            ["[caspt2] multistate = \"xms\"", "dynamic_weights_beta"],
-        ),
-        (
             gradient(&sa2, "multistate = \"xdw\"\n"),
             ["[caspt2] multistate = \"xdw\"", "not built"],
         ),
@@ -197,7 +198,7 @@ fn each_refusal_names_its_key() {
                     "multistate = \"xms\"\n"
                 )
             ),
-            ["[gradient]", "dynamic_weights_beta"],
+            ["[gradient] roots", "dynamic_weights_beta"],
         ),
         (
             format!("{}[caspt2_response]\nload = true\n", gradient(CASSCF, "")),

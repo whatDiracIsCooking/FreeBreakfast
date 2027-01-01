@@ -208,12 +208,12 @@ fn caspt2_gradient_example() {
     if fb_core::testing::fast_tests() {
         return;
     }
-    an_example_holds("caspt2_gradient", WATER, 0);
+    an_example_holds("caspt2_gradient", WATER, "ss", 0);
 }
 
-/// `examples/<name>.toml` held to root `root` of `case`'s `ss` as
+/// `examples/<name>.toml` held to root or state `root` of `case`'s `method` as
 /// [`caspt2_gradient_example`] says; its two records.
-pub(super) fn an_example_holds(name: &str, case: &str, root: usize) -> [Value; 2] {
+pub(super) fn an_example_holds(name: &str, case: &str, method: &str, root: usize) -> [Value; 2] {
     let dir = common::examples::ran(&format!("example_{name}"), &format!("{name}.toml"));
     let json = |file: &str| -> Value {
         let text = std::fs::read_to_string(dir.join(file)).unwrap();
@@ -244,7 +244,7 @@ pub(super) fn an_example_holds(name: &str, case: &str, root: usize) -> [Value; 2
     let energy = number(&record["energy"]);
     let sum = number(&record["e_casscf"]) + number(&record["e2"]);
     assert!((energy - sum).abs() <= 1e-12, "{energy} against {sum}");
-    let reference = reference(case, "ss");
+    let reference = reference(case, method);
     let miss = (energy - number(&reference["energies"][root])).abs();
     assert!(miss <= 1e-8, "|dE| = {miss:e}");
     let g = fb_io::npy::read_npy(&dir.join("gradient.npy")).unwrap();

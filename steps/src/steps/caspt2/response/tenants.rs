@@ -34,7 +34,7 @@ pub(super) struct Spans {
     pub(super) adjoint: [Span<f64>; 3],
     /// Z's and z's host ends, on their way up.
     pub(super) multipliers: [Span<f64>; 2],
-    /// Of a state average's root, its frame and the dynamic weights'.
+    /// Of a state average, a root's frame and the dynamic weights'.
     pub(super) average: Option<average::Spans>,
 }
 

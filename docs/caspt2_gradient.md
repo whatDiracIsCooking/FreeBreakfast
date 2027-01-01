@@ -528,10 +528,10 @@ order on the same tenants, `df_gradient` taking every state's adjoint in
 one pass; beside `[gradient]` a coupling adds its own.
 
 Built is the gradient of a `[casscf]`'s root, the only one or one of an
-average at equal, fixed or dynamic weights, and of one XMS state or several
-at fixed ones: `"xms"` at dynamic weights, `"xdw"` and `"rms"` are refused,
-naming the key, and `[nac]` as a property CASPT2 has not. At dynamic weights the step solves every root's
-Z-vector first, as `nevpt2_response` does.
+average at equal, fixed or dynamic weights, of one XMS state at any of
+them, and of several at fixed ones: `"xdw"` and `"rms"` are refused, naming
+the key, and `[nac]` as a property CASPT2 has not. At dynamic weights the
+step solves every root's Z-vector first, as `nevpt2_response` does.
 `[caspt2_response] load` needs `[casscf] load` from the same run: the
 multipliers are in that CASSCF's CI phases and orbitals.
 

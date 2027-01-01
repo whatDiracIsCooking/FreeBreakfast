@@ -1,0 +1,48 @@
+# The XMS-CASPT2 nuclear gradient of the second state of a skewed
+# formaldehyde in cc-pVDZ over its dynamically weighted DF-CASSCF: the three
+# lowest singlets, CAS(4,3) over the frontier orbitals, each root's weight
+# sech^2(beta (E_r - E_0)) normalized and set from the roots' energies, the
+# DF-RHF's own fit in cc-pVDZ-JKFIT, at a real shift. The weights move with
+# the energies, so caspt2_response solves one Z-vector a root and the
+# correction they make to the mix, and then the state's Lagrangian.
+# Writes the SCF's and the CASSCF's files, as casscf_dw.toml does;
+# caspt2_response.json (caspt2_sa_gradient.toml's fields, with the state,
+# H_eff's eigenvalues and each root's residual) and the multipliers and the
+# extra MO adjoint as .npy; and gradient.json and gradient.npy (n_atom x 3,
+# hartree/bohr), the record holding beta, the converged weights, the mix and
+# the roots' residuals beside xms_caspt2_gradient.toml's; beside budget.txt
+# and timing.json.
+
+[molecule]
+xyz = "h2co_skew.xyz"  # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: CASPT2 reads the SCF's fitted ERI; mode = "conventional" is refused
+aux_basis = "cc-pvdz-jkfit"
+schwarz_threshold = 0.0
+
+[scf]
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+
+[casscf]               # the reference: two roots or more
+ncas = 3
+nelecas = 4
+nroots = 3
+dynamic_weights_beta = 3.0   # inverse hartree: the weights set from the roots' energies
+conv_tol = 1e-12
+conv_tol_grad = 1e-10  # the Lagrangian's orbital gradient is the CASSCF's: tighten it
+max_cycle = 200
+
+[caspt2]               # the run's method; with [gradient] no caspt2 energy step runs
+multistate = "xms"     # one Fock over the average; beside [gradient] "xdw" and "rms" are refused
+shift = 0.2            # hartree, a real shift: unshifted, the third state meets an intruder
+
+[gradient]             # the state's gradient: caspt2_response, then the CASSCF's derivative steps
+root = 1               # the state, 0-based, H_eff's eigenvalues ascending; roots = [...] is refused at dynamic weights
+
+[caspt2_response]      # load: read its files from the input; write: them, off by default
+load = false
+write = true
