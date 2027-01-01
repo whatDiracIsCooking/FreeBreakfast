@@ -202,7 +202,7 @@ pub(crate) fn lent<H: DerefMut<Target = [f64]>>(b: &Option<H>, len: usize) -> Re
     match b.as_deref() {
         Some(b) if b.len() >= len => Ok(&b[..len]),
         _ => Err(Error::config(format!(
-            "nevpt2 streamed builders backwards: B's host end is away or under its {len} doubles"
+            "streamed builders backwards: B's host end is away or under its {len} doubles"
         ))),
     }
 }

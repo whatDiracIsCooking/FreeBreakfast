@@ -37,7 +37,7 @@ energy", naming its check.
 | Spin | Every root has the molecule's spin, closed or open shell; the RDMs are spin-summed | The class formulas are spin-free over spin-summed RDMs, and `fb_ci::rdm`'s 3-RDMs take any N_α and N_β; a mixed-spin effective Hamiltonian is out of scope |
 | What is ported | The forward energy alone: no reverse pass, tangent or Hessian-vector product | The derivative milestones build those, over the shapes this one keeps ("What the derivative milestones read") |
 | Layouts | Row-major, the last index fastest, everywhere: B's blocks, the slabs, h2e, the RDMs and every intermediate | The tree's tensor convention (`fb_recipes::einsum::Block`'s), and the layout `EriManager::transform` leaves B in, so nothing is reordered on the way up; the C++ integrals were column-major |
-| The einsums | Each `make_*` intermediate and class table keeps the C++ subscript string, lowered privately onto `fb_recipes::einsum::contract` | A line is checked against the C++, and the C++ against the NumPy reference, by reading the two side by side; NEVPT2 is the lowering's one consumer, so it stays in the module until a second needs it |
+| The einsums | Each `make_*` intermediate and class table keeps the C++ subscript string, lowered privately onto `fb_recipes::einsum::contract` | A line is checked against the C++, and the C++ against the NumPy reference, by reading the two side by side; CASPT2's classes read the same strings, so the lowering is the crate top's `intermediates` |
 
 ## The module and its edges
 
@@ -46,11 +46,6 @@ buffer it writes and every scratch it carves is its caller's, sized by its
 own functions from the counts alone, so a step's `mem_budget` sizes them
 before any block exists. Its modules:
 
-- **`integrals`** (#3274): the five MO blocks of B, the active h2e and the
-  ten external slabs, each slab over a batch of its batch axis.
-- **`intermediates`** (#3277, #3278): the classes' RDM-only blocks, each
-  one `Intermediate` callable on its own, and the einsum lowering.
-- **`inputs`** (#3277): a state's `EnergyInputs`.
 - **`sc`** (#3277, #3278): the eight SC classes, each walked over its
   slabs and finished on the host.
 - **`pc`** (#3279, #3280): the eight PC classes over the same
@@ -60,6 +55,18 @@ before any block exists. Its modules:
 - **`state`** (#3283): the state-specific result of every root of a
   reference, the body of `[nevpt2]`, its scratch laid out by its
   caller's `mem_budget`.
+
+What it reads of the crate's top, which CASPT2 reads too and which never
+names `nevpt2` ([`crates/mrpt.md`](crates/mrpt.md), "What the two
+theories share"):
+
+- **`integrals`** (#3274): the five MO blocks of B, the active h2e and the
+  ten external slabs, each slab over a batch of its batch axis.
+- **`intermediates`** (#3277, #3278): the classes' RDM-only blocks, each
+  one `Intermediate` callable on its own, and the einsum lowering.
+- **`inputs`** (#3277): a state's `EnergyInputs`.
+- **`class`** and **`class_solve`**: the eight classes and their layouts;
+  a class's metric, solve and coupling, and H_eff's eigenpairs.
 
 What it reads of other crates:
 

@@ -190,7 +190,7 @@ fn reverse(
 fn gemm_extent(what: &str, extent: usize) -> Result<i32> {
     i32::try_from(extent).map_err(|_| {
         Error::config(format!(
-            "nevpt2 slab adjoint: its gemms' {what} {extent} is past the BLAS's 32-bit \
+            "slab adjoint: its gemms' {what} {extent} is past the BLAS's 32-bit \
              dispatch"
         ))
     })
@@ -198,7 +198,7 @@ fn gemm_extent(what: &str, extent: usize) -> Result<i32> {
 
 /// The doubles between a target's rows as a batch stride.
 fn stride(line: usize) -> Result<i64> {
-    let past = |_| Error::config("nevpt2 slab adjoint: Λ's row stride is past the gemms' i64");
+    let past = |_| Error::config("slab adjoint: Λ's row stride is past the gemms' i64");
     i64::try_from(line).map_err(past)
 }
 

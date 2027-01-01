@@ -2146,7 +2146,7 @@ fn sc_qd_refuses_a_degenerate_inactive_pair_naming_it() {
         "{error}"
     );
     let m = &error.message;
-    assert!(m.starts_with("nevpt2 z^c: orbitals "), "{m}");
+    assert!(m.starts_with("z^c: orbitals "), "{m}");
     let origin = error.origin.file();
     assert!(origin.ends_with("zc.rs"), "z^c's: {origin}");
     let named: Vec<&str> = (m.split("orbitals ").nth(1).unwrap().split(' ')).collect();

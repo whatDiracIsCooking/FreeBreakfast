@@ -37,5 +37,5 @@ row, over both roots (or both rotated states):
 
 The coupled solve is 98.5% (state-specific) and 97.1% (XMS) of the step;
 the state-specific roots took 8 and 13 sweeps to a residual of 1e-8. The
-couplings are 1.7% of XMS: halving their transition walks (a `pub(crate)`
-`nevpt2::pc::coupling` called once a class) would save at most 0.8 s.
+couplings are 1.7% of XMS: halving their transition walks
+(`class_solve::coupling` called once a class) would save at most 0.8 s.

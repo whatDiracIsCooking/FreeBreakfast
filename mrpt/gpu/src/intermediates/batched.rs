@@ -38,7 +38,7 @@ pub(crate) fn quadratic(
     let plan = Quadratic::new(spec, &dims)?;
     if scratch.len() < plan.need {
         return Err(Error::config(format!(
-            "nevpt2 {spec}: its scratch is {} doubles, under the {} it takes",
+            "einsum {spec}: its scratch is {} doubles, under the {} it takes",
             scratch.len(),
             plan.need
         )));
@@ -124,7 +124,7 @@ struct Quadratic {
 
 impl Quadratic {
     fn new(spec: &str, dims: &[&[usize]]) -> Result<Self> {
-        let fail = |why: &str| Error::config(format!("nevpt2 {spec}: {why}"));
+        let fail = |why: &str| Error::config(format!("einsum {spec}: {why}"));
         let (ins, t) = terms(spec)?;
         if ins.len() != dims.len() || ins.iter().zip(dims).any(|(l, d)| l.len() != d.len()) {
             return Err(fail("its terms are not its operands' ranks"));

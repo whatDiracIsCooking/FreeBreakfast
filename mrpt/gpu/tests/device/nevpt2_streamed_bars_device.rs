@@ -428,7 +428,7 @@ fn a_run_wider_than_its_slot_is_refused_naming_the_cap() {
     .to_string();
     eprintln!("refused: {err}");
     assert!(
-        err.contains("past its slot") && err.contains("tile cap ([nevpt2] tile_mib"),
+        err.contains("past its slot") && err.contains("tile cap (256 MiB"),
         "the refusal names the slot and the cap: {err}"
     );
 }

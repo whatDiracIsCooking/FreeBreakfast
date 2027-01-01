@@ -107,7 +107,7 @@ pub fn adjoint_batched<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let room = host.as_ref().map_or(0, HostSlice::len);
     if scratch.len() < need || room < pinned || work.len() < host_work {
         return Err(Error::config(format!(
-            "nevpt2 z^c adjoint: the scratch is {} doubles, the host end {room} and the host \
+            "z^c adjoint: the scratch is {} doubles, the host end {room} and the host \
              work {}, under the {need}, {pinned} and {host_work} it takes",
             scratch.len(),
             work.len()
@@ -218,7 +218,7 @@ fn batch_width(
     };
     if width == 0 {
         return Err(Error::config(format!(
-            "nevpt2 z^c adjoint: the host end is {room} doubles, under the {mm} of an aux row"
+            "z^c adjoint: the host end is {room} doubles, under the {mm} of an aux row"
         )));
     }
     Ok(width)
@@ -238,7 +238,7 @@ fn b_whole_fits<H: DerefMut<Target = [f64]>>(b_mo: &BRead<'_, '_, H>, b_len: usi
     };
     if short {
         return Err(Error::config(format!(
-            "nevpt2 z^c adjoint: B whole is not, or B's host end is away or under, its {b_len} \
+            "z^c adjoint: B whole is not, or B's host end is away or under, its {b_len} \
              doubles"
         )));
     }
@@ -314,13 +314,13 @@ fn b_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         }
         BRead::Owned(BPieces { end, .. }) => {
             let _up = scope!(trace, "B's rows up");
-            let from = (fb_mcscf::home(end, "nevpt2 z^c adjoint's B"), q0);
+            let from = (fb_mcscf::home(end, "z^c adjoint's B"), q0);
             **end = Some(turn_read!(stream.upload_2d(b, wi, from, qi, (wi, mmi))?)?);
             true
         }
         BRead::Lent(BMo::Host(b_mo)) => {
             let gather = scope!(trace, "B's rows gathered, a host loop");
-            let mut end = fb_mcscf::home(host.end, "nevpt2 z^c adjoint's");
+            let mut end = fb_mcscf::home(host.end, "z^c adjoint");
             for (to, from) in end[..nb * mm]
                 .chunks_exact_mut(nb)
                 .zip(b_mo.chunks_exact(q))
@@ -510,7 +510,7 @@ fn lambda_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             let k = lambda.on_device(row);
             if k < m {
                 let down = scope!(trace, "Λ^Φ down");
-                let end = fb_mcscf::home(host.end, "nevpt2 z^c adjoint's");
+                let end = fb_mcscf::home(host.end, "z^c adjoint");
                 let rest = part(prod, k * m * nb, (m - k) * m * nb);
                 let end = turn_read!(gpu.stream().download(end, &rest)?)?;
                 drop(down);

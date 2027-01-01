@@ -1,4 +1,4 @@
-//! Builds NEVPT2's two-electron integrals over density fitting, the port
+//! Builds the classes' two-electron integrals over density fitting, the port
 //! of `cpp-final:src/nevpt2/density_fitting`.
 //!
 //! They are the five MO blocks of the fitted B the classes read
@@ -40,7 +40,7 @@
 //!
 //! # The adjoints
 //!
-//! The reverse of the builders, for the NEVPT2 nuclear gradient
+//! The reverse of the builders, for the nuclear gradient
 //! (`docs/nevpt2_gradient.md`, "The reverse pass and the orbital source
 //! term"; the adjoints of the README at
 //! `cpp-final:src/nevpt2/density_fitting`): bars on the blocks, on `h2e` and on each slab, pulled back
@@ -163,7 +163,7 @@ impl Counts {
     }
 }
 
-/// B in the MO basis over the blocks NEVPT2 reads, each `[x][y][Q]`
+/// B in the MO basis over the blocks the classes read, each `[x][y][Q]`
 /// row-major (the module's "Layouts"): `T` a device slice for the
 /// blocks, or their lengths ([`Counts::lens`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

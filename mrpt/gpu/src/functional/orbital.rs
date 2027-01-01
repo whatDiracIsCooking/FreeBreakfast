@@ -114,7 +114,7 @@ pub fn orbital_source<'l, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let room = host.as_ref().map_or(0, HostSlice::len);
     if scratch.len() < need || room < pinned {
         return Err(Error::config(format!(
-            "nevpt2 orbital source: the scratch is {} doubles and the host end {room}, under the \
+            "orbital source: the scratch is {} doubles and the host end {room}, under the \
              {need} and {pinned} it takes",
             scratch.len()
         )));
@@ -123,7 +123,7 @@ pub fn orbital_source<'l, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let blas = |what: &str, extent: usize| {
         i32::try_from(extent).map_err(|_| {
             Error::config(format!(
-                "nevpt2 orbital source: {what} of {extent} is past the BLAS's 32-bit dispatch"
+                "orbital source: {what} of {extent} is past the BLAS's 32-bit dispatch"
             ))
         })
     };
@@ -136,7 +136,7 @@ pub fn orbital_source<'l, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     // each is the manager's slab as it lies, (Q, r, l) at
     // Q + n_aux (r + n_mo l), every orbital r back-transformed and the
     // batch's l free, into D's columns l, then at the end's head.
-    let mut end = fb_mcscf::home(host, "nevpt2 orbital source's");
+    let mut end = fb_mcscf::home(host, "orbital source");
     let mut at = 0;
     let by_rows = match lambda {
         LambdaRead::Whole(BMo::Device(lambda)) => {

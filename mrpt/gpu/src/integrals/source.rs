@@ -439,7 +439,7 @@ where
         };
         if rows.len() * line > room {
             return Err(Error::config(format!(
-                "nevpt2 streamed blocks: {} rows of {line} doubles are past a slot of {room}",
+                "streamed blocks: {} rows of {line} doubles are past a slot of {room}",
                 rows.len(),
             )));
         }
@@ -479,9 +479,9 @@ where
         if let Some((k, row)) = self.holding(run) {
             return Ok((k, row * line));
         }
-        let k = self.free([keep, None]).ok_or_else(|| {
-            Error::config("nevpt2 streamed blocks: no slot beside the other operand's")
-        })?;
+        let k = self
+            .free([keep, None])
+            .ok_or_else(|| Error::config("streamed blocks: no slot beside the other operand's"))?;
         let taken = self.taken(counts, run)?;
         let _fetch = scope!(trace, "block fetch");
         self.held[k] = None;
@@ -580,7 +580,7 @@ where
                 let extent = |what: &str, n: usize| {
                     i32::try_from(n).map_err(|_| {
                         Error::config(format!(
-                            "nevpt2 streamed blocks: {what} of {n} doubles is past a 2D copy's \
+                            "streamed blocks: {what} of {n} doubles is past a 2D copy's \
                              32-bit extent"
                         ))
                     })
@@ -588,7 +588,7 @@ where
                 let (width, pitch) = (extent("a row", line)?, extent("B's row pitch", sx)?);
                 let count = extent("a run", rows.len())?;
                 let from = (
-                    fb_mcscf::home(owner, "nevpt2 streamed blocks' B"),
+                    fb_mcscf::home(owner, "streamed blocks' B"),
                     b.at + rows.start * sx,
                 );
                 return Ok(Up {
@@ -600,7 +600,7 @@ where
             BHost::Owned(owner) => owner.as_deref().expect("B's host end is home"),
         };
         let gather = scope!(trace, "gather");
-        let mut end = fb_mcscf::home(self.host, "nevpt2 streamed blocks'");
+        let mut end = fb_mcscf::home(self.host, "streamed blocks");
         let mut to = 0;
         for x in rows.clone() {
             if sy == q {

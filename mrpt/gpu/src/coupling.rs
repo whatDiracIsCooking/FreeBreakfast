@@ -123,7 +123,7 @@ impl Pair {
     /// "The coupling").
     #[debug_requires(eq!(self.t.len(), energies.len() * energies.len()), "an energy a root")]
     pub fn root_gap(&self, energies: &[f64]) -> Result<f64> {
-        self.coupled_gap(&self.t, energies, "nevpt2 QD coupling")
+        self.coupled_gap(&self.t, energies, "coupling")
     }
 
     /// [`Pair::root_gap`] at any T `t` of the pair over the CASSCF roots, in
@@ -174,11 +174,11 @@ impl Pair {
     }
 }
 
-/// Returns the [`Pair`] of QD states `p` and `q` from H_eff's
+/// Returns the [`Pair`] of states `p` and `q` from H_eff's
 /// `eigenvalues` and `eigenvectors` R, `mult_ediff` the coupling's `[nac]
 /// mult_ediff`.
 ///
-/// R's column k is at `k n`, as `nevpt2::state`'s quasi-degenerate step
+/// R's column k is at `k n`, as `class_solve::heff`
 /// leaves them. W^PQ and T^PQ are each element's two products, so at P = Q
 /// W^PQ is [`state`]'s W bit for bit and T^PQ zero.
 ///
@@ -220,7 +220,7 @@ pub fn pair(
     let heff_gap = ediff.abs();
     if p != q && !mult_ediff && (heff_gap.is_nan() || heff_gap < HEFF_GAP) {
         return Err(Error::unsupported(format!(
-            "nevpt2 coupling: QD states {p} and {q} are {heff_gap:.3e} hartree apart, under \
+            "coupling: states {p} and {q} are {heff_gap:.3e} hartree apart, under \
              {HEFF_GAP:e}: h_PQ / (E_Q − E_P) is not taken there without [nac] mult_ediff"
         )));
     }
@@ -256,7 +256,7 @@ pub fn pair(
     })
 }
 
-/// Assembles the QD-NEVPT2 coupling d_PQ on the host from the CASSCF's
+/// Assembles the coupling d_PQ on the host from the CASSCF's
 /// `df_gradient`'s passes (`docs/nevpt2_gradient.md`, "The coupling"),
 /// `n_atom × 3` at `3 A + k`.
 ///
@@ -393,7 +393,7 @@ mod tests {
         let e = pair(&[-1.0, -1.0 + 5e-11, -0.5], &r, (0, 1), false).expect_err("gap 5e-11");
         assert_eq!(e.kind, ErrorKind::Unsupported, "{e}");
         assert!(
-            e.to_string().contains("QD states 0 and 1") && e.to_string().contains("mult_ediff"),
+            e.to_string().contains("states 0 and 1") && e.to_string().contains("mult_ediff"),
             "{e}"
         );
         let e = pair(&[-1.0, -1.0 + 5e-11, -0.5], &r, (0, 1), true).expect_err("mult_ediff");

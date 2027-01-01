@@ -5,7 +5,9 @@
 //! and cubic ([`nevpt2`]), and the internally contracted CASPT2 energy,
 //! state-specific and multistate, RASPT2 inside it ([`caspt2`]).
 //!
-//! **What the two share is the crate's top:**
+//! **What the two share is the crate's top**, which names neither, nor does
+//! either name the other (`docs/crates/mrpt.md`, "What the two theories
+//! share"):
 //!
 //! - **The inputs** ([`inputs`]): one state's arrays the classes read,
 //!   and the bars a reverse walk adds onto.
@@ -20,7 +22,8 @@
 //! - **The classes** ([`class`]): the eight excitation classes, a walk's
 //!   batch, and a class's layout in its contracted basis.
 //! - **The class solve** ([`class_solve`]): a class's metric, its cut and
-//!   its eigenbasis over a K the caller gives, and its energy in it.
+//!   its eigenbasis over a K the caller gives, its energy in it, a pair's
+//!   coupling against a held ket, and H_eff's eigenpairs.
 //! - **The functional** ([`functional`]): an energy's shape as E(h, B, c),
 //!   where its Λ lies, its orbital source term, and the traces of dm3
 //!   backwards.

@@ -161,8 +161,7 @@ impl ClassEnergy {
 pub struct ClassEnergies {
     /// Each class's, in [`Class::ALL`]'s order.
     pub classes: [ClassEnergy; 8],
-    /// `Σ` of the classes' energies: the PC-NEVPT2 correlation energy,
-    /// hartree.
+    /// `Σ` of the classes' energies, hartree.
     pub total: f64,
 }
 
@@ -190,7 +189,7 @@ pub(crate) fn dispatch(class: Class, x: usize) -> Result<i32> {
     // Not `blas_extent`, whose refusal is `Unsupported`.
     i32::try_from(x).map_err(|_| {
         Error::config(format!(
-            "nevpt2 PC {class:?}: a basis of {x} is past the BLAS's 32-bit dispatch"
+            "class {class:?}: a basis of {x} is past the BLAS's 32-bit dispatch"
         ))
     })
 }

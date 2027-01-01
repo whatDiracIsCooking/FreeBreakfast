@@ -256,11 +256,11 @@ impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> StreamedBars<'a, H> {
         let have = shared.host.as_ref().map_or(0, HostSlice::len);
         if have < from.len() {
             return Err(Error::config(format!(
-                "nevpt2 streamed bars: the host end holds {have} doubles, under the slot's {}",
+                "streamed bars: the host end holds {have} doubles, under the slot's {}",
                 from.len()
             )));
         }
-        let end = fb_mcscf::home(shared.host, "nevpt2 streamed bars'");
+        let end = fb_mcscf::home(shared.host, "streamed bars");
         let owed = Owed {
             seed: self.seed,
             swapped,
@@ -397,9 +397,8 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> LambdaTarget for StreamedB
         let room = self.slots[k].len() / line.max(1);
         if rows.len() > room {
             return Err(Error::config(format!(
-                "nevpt2 streamed bars: a run of {} rows of {}'s bar is past its slot of {room} \
-                 rows, streamed_scratch's under the tile cap ([nevpt2] tile_mib, 256 MiB \
-                 unset)",
+                "streamed bars: a run of {} rows of {}'s bar is past its slot of {room} \
+                 rows, streamed_scratch's under the tile cap (256 MiB unless one is set)",
                 rows.len(),
                 ["B_cv", "B_vc"][k],
             )));

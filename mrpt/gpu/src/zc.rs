@@ -174,7 +174,7 @@ pub fn multipliers(
                 if gap.abs() < GAP_FLOOR {
                     if a_pq.abs() > ZERO_SOURCE {
                         return Err(Error::numerical(format!(
-                            "nevpt2 z^c: orbitals {p} and {q} are {:.2e} Eh apart (floor \
+                            "z^c: orbitals {p} and {q} are {:.2e} Eh apart (floor \
                              {GAP_FLOOR:e}) but |A_pq| is {:.2e} (past {ZERO_SOURCE:e}): their \
                              z^c is not determined by the state, and dividing through would \
                              manufacture one",
@@ -326,7 +326,7 @@ pub fn adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let room = host.as_ref().map_or(0, HostSlice::len);
     if scratch.len() < need || room < pinned || work.len() < host_work {
         return Err(Error::config(format!(
-            "nevpt2 z^c adjoint: the scratch is {} doubles, the host end {room} and the host \
+            "z^c adjoint: the scratch is {} doubles, the host end {room} and the host \
              work {}, under the {need}, {pinned} and {host_work} it takes",
             scratch.len(),
             work.len()
@@ -379,7 +379,7 @@ pub fn adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 fn blas(what: &str, extent: usize) -> Result<i32> {
     i32::try_from(extent).map_err(|_| {
         Error::config(format!(
-            "nevpt2 z^c adjoint: {what} of {extent} is past the BLAS's 32-bit dispatch"
+            "z^c adjoint: {what} of {extent} is past the BLAS's 32-bit dispatch"
         ))
     })
 }
@@ -506,7 +506,7 @@ fn density<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             &mut sigma_scratch,
         )?;
     }
-    let end = fb_mcscf::home(host.end, "nevpt2 z^c adjoint's");
+    let end = fb_mcscf::home(host.end, "z^c adjoint");
     let mut end = turn_read!(stream.download(end, &part(&gammas, 0, aa * roots))?)?;
     let gamma = &mut host.work[..aa];
     gamma.fill(0.0);
@@ -697,7 +697,7 @@ fn operator<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let a = e.a;
     let aa = a * a;
     let stream = gpu.stream();
-    let end = fb_mcscf::home(host.end, "nevpt2 z^c adjoint's");
+    let end = fb_mcscf::home(host.end, "z^c adjoint");
     let end = turn_read!(stream.download(end, w_phi)?)?;
     let phi = end[aa];
     let (operator, eri) = host.work[..aa + a.pow(4)].split_at_mut(aa);

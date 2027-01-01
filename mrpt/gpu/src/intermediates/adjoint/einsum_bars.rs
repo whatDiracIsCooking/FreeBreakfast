@@ -118,7 +118,7 @@ fn swap(spec: &str, k: usize) -> Result<Swap> {
 /// # Errors
 /// `InvalidConfig` for a string of another shape.
 pub(crate) fn swapped(spec: &str, k: usize) -> Result<String> {
-    let shape = || Error::config(format!("nevpt2 PC reverse: {spec} is not \"A,B->O\""));
+    let shape = || Error::config(format!("einsum adjoint: {spec} is not \"A,B->O\""));
     let (ins, out) = spec.split_once("->").ok_or_else(shape)?;
     let (a, b) = ins.split_once(',').ok_or_else(shape)?;
     Ok(match k {
@@ -273,7 +273,7 @@ struct TermPlan {
 }
 
 fn term_plan(spec: &str, dims: &[&[usize]]) -> Result<TermPlan> {
-    let fail = |why: &str| Error::config(format!("nevpt2 {spec} adjoint: {why}"));
+    let fail = |why: &str| Error::config(format!("einsum {spec} adjoint: {why}"));
     let (ins, t) = terms(spec)?;
     if ins.len() != dims.len() {
         return Err(fail("not its operands' count"));
@@ -384,7 +384,7 @@ pub(crate) fn term_adjoint(
     let need = term_adjoint_scratch(spec, &dims)?;
     if scratch.len() < need {
         return Err(Error::config(format!(
-            "nevpt2 {spec} adjoint: its scratch is {} doubles, under the {need} it takes",
+            "einsum {spec} adjoint: its scratch is {} doubles, under the {need} it takes",
             scratch.len()
         )));
     }
@@ -456,7 +456,7 @@ pub(crate) fn term_adjoint(
         ),
         None if k == plan.x => einsum(gpu, &plan.to_x, &[yp], None, 1.0, (bar, x.1), &mut work),
         _ => Err(Error::config(format!(
-            "nevpt2 {spec} adjoint: no operand {k}"
+            "einsum {spec} adjoint: no operand {k}"
         ))),
     }
 }

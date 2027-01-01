@@ -80,7 +80,7 @@ pub fn reversed_f3<T: DeviceSliceMut<f64>>(
     let need = reversed_f3_scratch(n_act)?;
     if scratch.len() < need {
         return Err(Error::config(format!(
-            "nevpt2 f3 reversal: its scratch is {} doubles, under the {need} it takes",
+            "f3 reversal: its scratch is {} doubles, under the {need} it takes",
             scratch.len()
         )));
     }
@@ -97,9 +97,7 @@ pub fn reversed_f3<T: DeviceSliceMut<f64>>(
                     Dm3 => Ok((dm3, &all[..])),
                     F3ca => Ok((f3ca, &all[..])),
                     F3ac => Ok((f3ac, &all[..])),
-                    _ => Err(Error::config(format!(
-                        "nevpt2 f3 reversal: {spec} reads {op:?}"
-                    ))),
+                    _ => Err(Error::config(format!("f3 reversal: {spec} reads {op:?}"))),
                 })
                 .collect::<Result<Vec<(Part<'_, f64>, &[usize])>>>()?;
             einsum(
