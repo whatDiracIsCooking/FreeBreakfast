@@ -10,9 +10,10 @@ use fb_core_gpu::device::{
 use fb_recipes::einsum::{Block, permute};
 
 use super::super::held::{Held, HeldField, Report};
-use super::super::matrices::{MetricBack, dyall_back, metric_back};
+use super::super::matrices::dyall_back;
 use super::super::span::{Rotation, span_rotation};
 use super::{Sizes, Stack};
+use crate::class_solve::adjoint::{MetricBack, metric_back};
 use crate::class_solve::{Walk, dispatch, matrices};
 use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::intermediates::make_transition_adjoint;

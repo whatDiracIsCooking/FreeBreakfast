@@ -4,15 +4,16 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use fb_ci::srsi;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::Result;
 
 use super::span::span_len;
 use crate::class::{
     Batch, Class, n1, one_body, shares, sizes, slab_dims, t_dims, t1_dims, tuples, walked, y_dims,
 };
-use crate::class_solve::{S3_METRIC, S3_ONE_BODY, SIR_S22, matrices, regroup_scratch};
+use crate::class_solve::adjoint::{back_scratch, contraction_scratch};
+use crate::class_solve::{matrices, regroup_scratch};
 use crate::integrals::Counts;
-use crate::intermediates::adjoint::{einsum_adjoint_scratch, rows_adjoint_scratch, swapped};
+use crate::intermediates::adjoint::rows_adjoint_scratch;
 use crate::intermediates::einsum_scratch;
 use crate::nevpt2::pc::{h1e_v_dims, transition_matrices};
 use crate::nevpt2::sc_adjoint;
@@ -23,39 +24,6 @@ pub(super) struct Plan {
     pub(super) step: usize,
     pub(super) device: usize,
     pub(super) pinned: usize,
-}
-
-/// The scratch of the einsum `spec` over operands of extents `a` and `b`
-/// into `out`, and of each operand's bar.
-pub(crate) fn contraction_scratch(
-    spec: &str,
-    a: &[usize],
-    b: &[usize],
-    out: &[usize],
-) -> Result<usize> {
-    Ok(einsum_scratch(spec, &[a, b], out)?
-        .max(einsum_scratch(&swapped(spec, 0)?, &[out, b], a)?)
-        .max(einsum_scratch(&swapped(spec, 1)?, &[out, a], b)?))
-}
-
-/// The scratch the bars on a class's S and S₁ take on their way back
-/// through the regrouping that built them.
-pub(crate) fn back_scratch(class: Class, n: usize) -> Result<usize> {
-    let all = [n; 6];
-    Ok(match class {
-        Class::Sr | Class::Si => einsum_adjoint_scratch(S3_METRIC, &[&all], 0, &all)?.max(
-            einsum_adjoint_scratch(S3_ONE_BODY, &[&all[..4]], 0, &all[..4])?,
-        ),
-        Class::Sir => SIR_S22.iter().try_fold(0, |most, &(spec, _)| {
-            let got = if spec.contains(',') {
-                einsum_adjoint_scratch(spec, &[&all[..2], &all[..2]], 1, &all[..4])?
-            } else {
-                einsum_adjoint_scratch(spec, &[&all[..4]], 0, &all[..4])?
-            };
-            Ok::<_, Error>(most.max(got))
-        })?,
-        _ => 0,
-    })
 }
 
 /// Returns the `(device, pinned)` doubles of scratch

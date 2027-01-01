@@ -56,6 +56,7 @@ use crate::class::{sizes, tuples};
 use crate::integrals::Counts;
 use crate::intermediates::Intermediate;
 
+pub(crate) mod adjoint;
 mod finish;
 mod poles;
 mod sijrs;

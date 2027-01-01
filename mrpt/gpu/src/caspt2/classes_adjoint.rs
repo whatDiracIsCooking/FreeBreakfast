@@ -86,9 +86,9 @@ use crate::class::{
     Batch, Class, n1, one_body, sizes, slab_dims, t_dims, t1_dims, tuples, walked, y_dims,
 };
 use crate::class_solve::Walk;
+use crate::class_solve::adjoint::contraction_scratch;
 use crate::integrals::{Counts, LambdaTarget};
 use crate::intermediates::einsum_scratch;
-use crate::nevpt2::pc_adjoint::contraction_scratch;
 
 /// The bilinear form Q one class is differentiated at (the module's "The
 /// form").

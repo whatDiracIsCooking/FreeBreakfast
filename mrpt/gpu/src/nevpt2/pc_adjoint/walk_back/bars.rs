@@ -9,10 +9,11 @@ use fb_core_gpu::device::{
 };
 
 use super::super::held::{Held, HeldField};
-use super::super::matrices::{Basis, MetricBack, dyall_back, matrix_bars, metric_back};
+use super::super::matrices::dyall_back;
 use super::super::one_class::Ket;
 use super::super::span::{BasisSpan, HeldSpan, span_at, span_bar};
 use crate::class::{Class, n1, sizes};
+use crate::class_solve::adjoint::{Basis, MetricBack, matrix_bars, metric_back};
 use crate::class_solve::{Walk, dispatch};
 use crate::inputs::EnergyBars;
 use crate::integrals::Counts;
