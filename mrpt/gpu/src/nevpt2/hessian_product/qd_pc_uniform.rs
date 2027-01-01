@@ -144,11 +144,11 @@ fn qd_uniform_product_set(f: &Functional, roots: usize, n_det: usize) -> usize {
 /// use fb_ci::sigma::SigmaSpans;
 /// use fb_ci::strings::StringSet;
 /// use fb_core_gpu::budget::Layout;
-/// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
+/// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::hessian_product::{
 ///     qd_pc_hessian_product_scratch, qd_pc_uniform_hessian_product_scratch,
 /// };
-/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::class::Batch;
 ///
 /// let set = StringSet::new(4, 2).unwrap();

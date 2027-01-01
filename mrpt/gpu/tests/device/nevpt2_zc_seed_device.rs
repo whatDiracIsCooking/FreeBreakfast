@@ -43,8 +43,8 @@ use fb_core_gpu::budget::{Kind, Layout};
 use fb_core_gpu::device::{GpuResources, part};
 use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::caspt2::{Space, fock, fock_host_len, fock_scratch};
-use fb_mrpt::integrals::Counts;
-use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
+use fb_mrpt::integrals::{Counts, TILE_BYTES};
+use fb_mrpt::nevpt2::adjoint::Functional;
 use fb_mrpt::nevpt2::zc::{add_seed_source, adjoint, adjoint_scratch, multipliers};
 
 use crate::caspt2_fixture::{ledger, strings};

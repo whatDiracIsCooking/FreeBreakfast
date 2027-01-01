@@ -15,7 +15,7 @@
 //! under one row): from B's pinned owner in one copy where its rows of Y
 //! are one aux row apart ([`BHost::Owned`]), else gathered into the
 //! pinned end first; a run whose rows all lie in B's corners store on gpu0
-//! ([`crate::nevpt2::adjoint::BPieces`]) is copied from it there instead. The gemm
+//! ([`BPieces`](super::BPieces)) is copied from it there instead. The gemm
 //! then writes C's block of rows and columns at C's leading dimension, or
 //! adds the bars' share of them through the [`LambdaTarget`], at
 //! `beta = 1`.
@@ -256,7 +256,7 @@ struct Up<'s, H> {
 /// never under one row of B_cv's or B_vc's.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::adjoint::TILE_BYTES;
+/// use fb_mrpt::integrals::TILE_BYTES;
 /// use fb_mrpt::integrals::{Counts, streamed_scratch};
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
@@ -272,7 +272,7 @@ pub fn streamed_scratch(counts: &Counts, cap: usize) -> usize {
     let whole = counts.lens().cv;
     let row = counts.aux * nc.max(nv);
     // Aux rows of which two, one a slot, are under the cap.
-    let half = crate::nevpt2::adjoint::rows(cap, 2 * counts.aux, nc * nv) * counts.aux;
+    let half = super::tile::rows(cap, 2 * counts.aux, nc * nv) * counts.aux;
     whole.min(half.max(row)).max(row)
 }
 
@@ -379,7 +379,7 @@ impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Streamed<'a, H> {
     }
 
     /// The source with B's corners store on gpu0 beside its host blocks
-    /// ([`crate::nevpt2::adjoint::BPieces`]' first piece): a run whose rows all lie
+    /// ([`BPieces`](super::BPieces)' first piece): a run whose rows all lie
     /// in it is copied from it on gpu0, the same doubles the host route
     /// uploads; any other takes the host route.
     #[must_use]

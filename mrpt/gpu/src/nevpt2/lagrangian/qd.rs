@@ -73,10 +73,8 @@ use super::{
     Adjoints, GPU0, Point, QdGiven, QdLagrangian, Response, Seed, Solved, Tenants, not_streamed,
 };
 use crate::inputs::{EnergyBars, EnergyInputs};
-use crate::integrals::{Streamed, StreamedBars};
-use crate::nevpt2::adjoint::{
-    BMo, BPieces, BRead, LambdaAt, LambdaMo, WalkOnto, WalkStage, lent, other_target,
-};
+use crate::integrals::{BMo, BPieces, BRead, Streamed, StreamedBars, lent};
+use crate::nevpt2::adjoint::{LambdaAt, LambdaMo, WalkOnto, WalkStage, other_target};
 use crate::nevpt2::qd_adjoint::{self, Handoff, QdBuilt};
 
 mod seeds;

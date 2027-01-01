@@ -40,10 +40,11 @@ use fb_mcscf::coupled;
 use fb_mcscf::relaxed_hessian::{RelaxedHessian, ResponseCounts};
 use fb_mcscf::zvector::{BlockTenants, Dynamic};
 
-use super::adjoint::{BRead, Functional};
+use super::adjoint::Functional;
 use super::qd_adjoint::QdAdjoint;
 use super::sc::ClassEnergies;
 use super::zc;
+use crate::integrals::BRead;
 
 mod forward;
 mod gate;

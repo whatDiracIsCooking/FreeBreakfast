@@ -50,9 +50,9 @@ use fb_mrpt::class::Batch;
 use fb_mrpt::inputs::EnergyBars;
 use fb_mrpt::integrals::{
     BHost, BlockSource, Counts, Drains, ExtBlock, HostBlock, LambdaTarget, MoBlocks, Streamed,
-    StreamedBars, h2e_adjoint, h2e_scratch, mo_blocks_adjoint, slab_adjoint, streamed_scratch,
+    StreamedBars, TILE_BYTES, h2e_adjoint, h2e_scratch, mo_blocks_adjoint, slab_adjoint,
+    streamed_scratch,
 };
-use fb_mrpt::nevpt2::adjoint::TILE_BYTES;
 use fb_mrpt::nevpt2::{pc_adjoint, sc_adjoint};
 
 use crate::common;

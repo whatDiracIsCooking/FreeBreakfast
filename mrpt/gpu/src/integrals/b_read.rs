@@ -7,13 +7,11 @@
 
 use std::ops::DerefMut;
 
-use fb_core::error_handling::Result;
+use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::device::{DeviceSlice, Part};
 
-use super::reverse::lent;
-
 /// Holds B in the MO basis over every orbital, `[p][q][Q]`, as
-/// [`builders`] and [`super::zc::adjoint_batched`] read it
+/// [`builders`] and [`adjoint_batched`] read it
 /// (`docs/nevpt2_gradient.md`, "What it holds").
 ///
 /// Element `(Q, p, q)` is at `Q + n_aux (q + n_mo p)`, the frozen core
@@ -25,15 +23,15 @@ use super::reverse::lent;
 /// whole on gpu0, so a caller holding it passes it as it is.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::adjoint::BMo;
+/// use fb_mrpt::integrals::BMo;
 ///
 /// let host = [0.0; 6];
 /// assert_eq!(BMo::Host(&host).len(), 6);
 /// ```
 ///
-/// [`builders`]: super::builders
-/// [`super::zc::adjoint_batched`]: crate::nevpt2::zc::adjoint_batched
-/// [`Functional::tile_bytes`]: super::Functional::tile_bytes
+/// [`builders`]: crate::nevpt2::adjoint::builders
+/// [`adjoint_batched`]: crate::nevpt2::zc::adjoint_batched
+/// [`Functional::tile_bytes`]: crate::nevpt2::adjoint::Functional::tile_bytes
 #[derive(Clone, Copy)]
 pub enum BMo<'a> {
     /// Whole on gpu0.
@@ -75,7 +73,7 @@ impl<'a> From<Part<'a, f64>> for BMo<'a> {
 ///
 /// ```
 /// use fb_core_gpu::budget::PinnedBuf;
-/// use fb_mrpt::nevpt2::adjoint::BPieces;
+/// use fb_mrpt::integrals::BPieces;
 ///
 /// let mut end: Option<PinnedBuf<f64>> = None;
 /// let b = BPieces::from(&mut end);
@@ -120,7 +118,7 @@ impl<'r, H> From<&'r mut Option<H>> for BPieces<'r, '_, H> {
 ///
 /// ```
 /// use fb_core_gpu::budget::PinnedBuf;
-/// use fb_mrpt::nevpt2::adjoint::BRead;
+/// use fb_mrpt::integrals::BRead;
 ///
 /// let host = [0.0; 6];
 /// let lent: BRead<'_, '_, PinnedBuf<f64>> = BRead::from(&host[..]);
@@ -196,5 +194,15 @@ impl<'r, 'b, H> From<BPieces<'r, 'b, H>> for BRead<'r, 'b, H> {
 impl<'r, H> From<&'r mut Option<H>> for BRead<'r, '_, H> {
     fn from(b: &'r mut Option<H>) -> Self {
         BRead::Owned(b.into())
+    }
+}
+
+/// B lent from its pinned host end `b`, its first `len` doubles.
+pub(crate) fn lent<H: DerefMut<Target = [f64]>>(b: &Option<H>, len: usize) -> Result<&[f64]> {
+    match b.as_deref() {
+        Some(b) if b.len() >= len => Ok(&b[..len]),
+        _ => Err(Error::config(format!(
+            "nevpt2 streamed builders backwards: B's host end is away or under its {len} doubles"
+        ))),
     }
 }

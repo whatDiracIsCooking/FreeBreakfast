@@ -15,8 +15,8 @@ use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, PinnedBuf};
 use fb_core_gpu::device::{GpuResources, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download_at, upload_at};
-use fb_mrpt::integrals::Counts;
-use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
+use fb_mrpt::integrals::{Counts, TILE_BYTES};
+use fb_mrpt::nevpt2::adjoint::Functional;
 
 use super::super::super::qd_point::ledger;
 use super::point::{Point, Qd};

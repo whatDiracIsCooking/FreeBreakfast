@@ -38,8 +38,8 @@ use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout, Ledger};
 use fb_core_gpu::device::{GpuResources, Stream, part};
 use fb_core_gpu::testing::{download, upload};
-use fb_mrpt::integrals::Counts;
-use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
+use fb_mrpt::integrals::{Counts, TILE_BYTES};
+use fb_mrpt::nevpt2::adjoint::Functional;
 use fb_mrpt::nevpt2::qd_adjoint::arrays_len;
 use fb_mrpt::nevpt2::tangent::{
     qd_builders_tangent_uniform, qd_outputs_len, qd_uniform_outputs_len,

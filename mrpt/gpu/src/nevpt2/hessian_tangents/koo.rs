@@ -162,9 +162,9 @@ pub struct Response {
 /// Returns the largest |κ_oo| written.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
+/// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::hessian_tangents::kappa_oo;
-/// use fb_mrpt::integrals::Counts;
 ///
 /// // Two core orbitals, one active, none virtual: f_core is 2 × 2.
 /// let f = Functional { counts: Counts { aux: 1, core: 2, act: 1, virt: 0 }, frozen: 0, electrons: 2, tile_bytes: TILE_BYTES };

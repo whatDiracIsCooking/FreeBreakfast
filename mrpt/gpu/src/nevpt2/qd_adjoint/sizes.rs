@@ -5,7 +5,7 @@ use fb_ci::rdm::{Parity, rdm3_adjoint_scratch_len};
 use fb_core::error_handling::Result;
 
 use super::super::sc_adjoint::transition_len;
-use super::adjoint::{Field, Functional, capped};
+use super::adjoint::{Field, Functional};
 use super::dm3_traces::trace_spec;
 #[cfg(doc)]
 use super::entries::{qd_adjoint, qd_adjoint_streamed, qd_adjoint_streamed_seeds};
@@ -13,6 +13,7 @@ use super::entries::{qd_adjoint, qd_adjoint_streamed, qd_adjoint_streamed_seeds}
 use super::forward::{builders, builders_streamed};
 #[cfg(doc)]
 use crate::inputs::EnergyBars;
+use crate::integrals::capped;
 use crate::intermediates::adjoint::einsum_adjoint_scratch;
 
 /// A root's runs of bars: its own dm1, dm2, dm3, f3ca and f3ac, and five
@@ -40,8 +41,8 @@ pub(super) fn own_lens(a: usize) -> [usize; OWN_RUNS] {
 /// takes the first.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::qd_adjoint::arrays_len;
 ///
 /// let f = Functional {
@@ -72,8 +73,8 @@ pub fn arrays_len(f: &Functional, roots: usize) -> (usize, usize) {
 /// transition ones as they are there.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::qd_adjoint::{arrays_len, streamed_lens};
 ///
 /// let f = Functional {
@@ -173,8 +174,8 @@ pub(super) fn own_scratch(
 /// [`Functional::adjoint_scratch`]'s.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::qd_adjoint::adjoint_scratch;
 ///
 /// let f = Functional {
@@ -224,8 +225,8 @@ pub fn adjoint_scratch(
 ///
 /// ```
 /// use fb_ci::rdm::Parity;
-/// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::qd_adjoint::streamed_scratch;
 ///
 /// let f = Functional {

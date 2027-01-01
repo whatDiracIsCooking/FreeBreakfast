@@ -50,7 +50,7 @@ use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View}
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mrpt::caspt2::{Space, canonicalize, canonicalize_scratch, fock, fock_scratch};
-use fb_mrpt::nevpt2::adjoint::{BMo, BRead};
+use fb_mrpt::integrals::{BMo, BRead};
 use fb_mrpt::nevpt2::lagrangian::{
     Adjoints, CasPart, FockSeed, FockTerms, PairRule, Point, Responded, Response, Shape as Laid,
     Solved, Spans, Tenants,

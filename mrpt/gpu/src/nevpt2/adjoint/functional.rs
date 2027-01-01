@@ -45,9 +45,8 @@ use fb_core::error_handling::Result;
 use super::layout::{Dims, Holds, Shape};
 use super::runs::{core_run, run_need, terms};
 use super::table::BUILDS;
-use super::tile::{capped, rows};
 use crate::class::Batch;
-use crate::integrals::{Counts, h2e_scratch};
+use crate::integrals::{Counts, capped, h2e_scratch, rows};
 use crate::intermediates::adjoint::{einsum_adjoint_scratch, term_adjoint_scratch};
 use crate::intermediates::{einsum_scratch, quadratic_scratch};
 use crate::nevpt2::sc::class_energies_scratch;
@@ -56,8 +55,8 @@ use crate::nevpt2::sc::class_energies_scratch;
 /// front of them, and the active electrons.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+/// use fb_mrpt::nevpt2::adjoint::Functional;
 ///
 /// let f = Functional {
 ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
@@ -81,7 +80,7 @@ pub struct Functional {
     /// every build over that scratch tiles under it, so the plan and the
     /// build read one value.
     ///
-    /// [`TILE_BYTES`]: super::TILE_BYTES
+    /// [`TILE_BYTES`]: crate::integrals::TILE_BYTES
     pub tile_bytes: usize,
 }
 
@@ -97,8 +96,8 @@ impl Functional {
     /// module's "The builders", each dense, one after another.
     ///
     /// ```
-    /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-    /// use fb_mrpt::integrals::Counts;
+    /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+    /// use fb_mrpt::nevpt2::adjoint::Functional;
     ///
     /// let counts = Counts { aux: 10, core: 2, act: 4, virt: 5 };
     /// let f = |frozen| Functional { counts, frozen, electrons: 4, tile_bytes: TILE_BYTES };
@@ -119,8 +118,8 @@ impl Functional {
     /// down. [`Self::streamed_scratch`] plans the parity its caller declares.
     ///
     /// ```
-    /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-    /// use fb_mrpt::integrals::Counts;
+    /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+    /// use fb_mrpt::nevpt2::adjoint::Functional;
     ///
     /// use fb_ci::rdm::{Parity, rdm3_scratch_len};
     ///
@@ -188,8 +187,8 @@ impl Functional {
     /// going up.
     ///
     /// ```
-    /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-    /// use fb_mrpt::integrals::Counts;
+    /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+    /// use fb_mrpt::nevpt2::adjoint::Functional;
     ///
     /// let f = Functional {
     ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
@@ -244,8 +243,8 @@ impl Functional {
     /// `EriManager::lambda_least(dims, (n_mo, n_mo))`.
     ///
     /// ```
-    /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-    /// use fb_mrpt::integrals::Counts;
+    /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+    /// use fb_mrpt::nevpt2::adjoint::Functional;
     ///
     /// let f = Functional {
     ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
@@ -280,8 +279,8 @@ impl Functional {
     /// none on gpu0 beside these.
     ///
     /// ```
-    /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-    /// use fb_mrpt::integrals::Counts;
+    /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+    /// use fb_mrpt::nevpt2::adjoint::Functional;
     ///
     /// let (q, c, v) = (10, 2, 5);
     /// let counts = Counts { aux: q, core: c, act: 4, virt: v };
@@ -317,8 +316,8 @@ impl Functional {
     ///
     /// ```
     /// use fb_ci::rdm::Parity;
-    /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-    /// use fb_mrpt::integrals::Counts;
+    /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+    /// use fb_mrpt::nevpt2::adjoint::Functional;
     ///
     /// let f = Functional {
     ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },

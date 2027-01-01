@@ -132,7 +132,7 @@ macro_rules! qd_forward {
         $lagrange:expr, $gpu:expr, $integrals:expr, $roots:expr, $weights:expr,
         |$g:ident, $built:ident, $blocks:ident, $host:ident, $scratch:ident| $body:expr
     ) => {{
-        use fb_mrpt::nevpt2::adjoint::BRead;
+        use fb_mrpt::integrals::BRead;
         let (h_mo, b) = $integrals;
         match Into::<BRead<'_, '_, _>>::into(b) {
             BRead::Owned(b) => $lagrange.qd_forward_rows(

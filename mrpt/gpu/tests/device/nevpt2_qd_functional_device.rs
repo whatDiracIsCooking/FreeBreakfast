@@ -97,8 +97,8 @@ use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::{Bases, EriDims, EriManager, pair_columns};
 use fb_mrpt::class::Batch;
 use fb_mrpt::inputs::EnergyInputs;
-use fb_mrpt::integrals::Counts;
-use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES, WalkStage, sc_adjoint};
+use fb_mrpt::integrals::{Counts, TILE_BYTES};
+use fb_mrpt::nevpt2::adjoint::{Functional, WalkStage, sc_adjoint};
 use fb_mrpt::nevpt2::pc;
 use fb_mrpt::nevpt2::pc_adjoint::{
     self, pc_effective_hamiltonian_adjoint, pc_effective_hamiltonian_adjoint_scratch,

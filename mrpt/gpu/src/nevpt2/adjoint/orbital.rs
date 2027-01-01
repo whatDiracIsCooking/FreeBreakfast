@@ -35,10 +35,9 @@ use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_recipes::einsum::{Block, permute};
 
-use super::b_read::BMo;
 use super::functional::Functional;
 use super::lambda::LambdaRead;
-use super::tile::rows;
+use crate::integrals::{BMo, rows};
 
 /// Builds the orbital source term of a functional of (h, B) whose adjoints
 /// h̄ and Λ are symmetric (the module's "The orbital source term").

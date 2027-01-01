@@ -1,7 +1,7 @@
 //! The streamed adjoints over B's resident pieces (tier 4):
 //! `fb_mrpt::nevpt2::adjoint::sc_adjoint_streamed` and
 //! `fb_mrpt::nevpt2::qd_adjoint::qd_adjoint_streamed` handed B's pinned
-//! host end with its pieces on gpu0 (`fb_mrpt::nevpt2::adjoint::BPieces`,
+//! host end with its pieces on gpu0 (`fb_mrpt::integrals::BPieces`,
 //! `docs/nevpt2_gradient.md`, "What it holds"), against the same calls
 //! handed the bare host end, B's host route.
 //!
@@ -36,8 +36,8 @@ use fb_core_gpu::budget::{Kind, Layout};
 use fb_core_gpu::device::{GpuResources, Part, part, part_mut};
 use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::class::Batch;
-use fb_mrpt::integrals::{Counts, streamed_scratch};
-use fb_mrpt::nevpt2::adjoint::{BPieces, Functional, sc_adjoint_streamed};
+use fb_mrpt::integrals::{BPieces, Counts, streamed_scratch};
+use fb_mrpt::nevpt2::adjoint::{Functional, sc_adjoint_streamed};
 use fb_mrpt::nevpt2::qd_adjoint::{self, qd_adjoint_streamed};
 use fb_mrpt::nevpt2::sc_adjoint::{
     class_energies_adjoint, class_energies_adjoint_scratch, sc_effective_hamiltonian_adjoint,

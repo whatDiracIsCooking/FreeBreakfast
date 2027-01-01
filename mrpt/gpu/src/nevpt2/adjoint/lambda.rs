@@ -18,14 +18,12 @@ use fb_core_gpu::device::{
 use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, permute};
 
-use super::b_read::BMo;
 use super::functional::Functional;
 use super::layout::Shape;
 use super::reverse::whole;
 use super::table::{Field, Field as F};
-use super::tile::rows;
 use crate::integrals::{
-    Counts, Drains, LambdaRows, MoBlocks, StreamedBars, meet, mo_blocks_adjoint_rows,
+    BMo, Counts, Drains, LambdaRows, MoBlocks, StreamedBars, meet, mo_blocks_adjoint_rows, rows,
 };
 
 /// Where Λ lies, public in a private module so [`LambdaMo`] is this
@@ -88,7 +86,8 @@ impl LambdaAt<'_> {
 /// one as it is.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::adjoint::{BMo, LambdaRead};
+/// use fb_mrpt::integrals::BMo;
+/// use fb_mrpt::nevpt2::adjoint::LambdaRead;
 ///
 /// let host = [0.0; 6];
 /// let whole = LambdaRead::from(BMo::Host(&host));

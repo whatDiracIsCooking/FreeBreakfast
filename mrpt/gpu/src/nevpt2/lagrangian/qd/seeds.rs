@@ -24,8 +24,8 @@ use super::super::{
     not_streamed,
 };
 use crate::inputs::EnergyBars;
-use crate::integrals::{Streamed, StreamedBars};
-use crate::nevpt2::adjoint::{BPieces, BRead, LambdaAt, LambdaMo, WalkOnto, other_target};
+use crate::integrals::{BPieces, BRead, Streamed, StreamedBars};
+use crate::nevpt2::adjoint::{LambdaAt, LambdaMo, WalkOnto, other_target};
 use crate::nevpt2::qd_adjoint::{QdAdjoint, QdBuilt, SeedHandoff};
 
 impl<'a> Tenants<'a> {

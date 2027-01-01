@@ -12,9 +12,8 @@ use super::coupled::{Coupled, Coupling, Kets, WalkScratch};
 use super::{GPU0, QdResults, QdSpans, Results, Shape, UniformSpans};
 use crate::class::Batch;
 use crate::inputs::EnergyInputs;
-use crate::integrals::BlockSource;
+use crate::integrals::{BlockSource, tile_of};
 use crate::intermediates::reversed_f3;
-use crate::nevpt2::adjoint::tile_of;
 use crate::nevpt2::{qd, qd_adjoint};
 
 /// QD's inputs and where its answers land.

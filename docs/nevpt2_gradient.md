@@ -1020,7 +1020,7 @@ of Λ resident, are one tensor for every seed, so they do not scale with
 `[gradient] roots`, and are claimed where Λ's are (none in a Hessian's
 or a cubic's plan). At L-RSB they are 1.44 GiB and 5.40 GiB, which an
 80 GB card grants. Where no piece holds a run, each reader takes a
-batch at a time from the host end (`fb_mrpt::nevpt2::adjoint::BMo`); the streamed walks take
+batch at a time from the host end (`fb_mrpt::integrals::BMo`); the streamed walks take
 it by value, a run one 2D copy (`integrals::BHost::Owned`). The builders take a
 batch of its orbital rows, `[p0, p1)` over every q and Q, one run of the
 host end, up through their host end into their scratch and permute each
@@ -1093,7 +1093,7 @@ the same doubles, and the bus is crossed only when Λ is split. The
 orbital source term cuts its batches of Λ's columns at the pieces' ends,
 each device piece's batch handed to `EriManager::lambda` as the slab's
 device part and each host batch as before (`adjoint::LambdaRead`).
-**B's pieces** (`fb_mrpt::nevpt2::adjoint::BPieces`): the readers that
+**B's pieces** (`fb_mrpt::integrals::BPieces`): the readers that
 take B's pinned host end take two resident pieces on gpu0 beside it,
 either absent. The corners store is B_cv's `n_c` rows, then B_vc's `n_v`,
 each packed `[x][y][Q]` as a streamed slot holds them, a leading count of
@@ -1105,7 +1105,7 @@ copy up from the owned host end, and a lent B is gathered as above. Each
 route moves the same doubles at the host route's batch width, so every
 set of pieces gives the host route's bits, but for y's and ȳ's
 run-to-run differences on the card. The step hands each its claim was
-granted (`adjoint::BRead`); a bare host end converts with none.
+granted (`BRead`); a bare host end converts with none.
 **What works on it is batched**: Λ on its way to the orbital source term a
 batch of its orbital columns (Λ_L's second index, the slowest of B_MO's
 layout, so a batch is one run, and `EriManager::lambda` takes it over

@@ -181,9 +181,9 @@ pub fn theta(
 /// builders' tangent's, the uploads' and the reads'.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
+/// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::hessian_tangents::{qd_tangents_scratch, tangents_scratch};
-/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::tangent::qd_outputs_len;
 ///
 /// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };

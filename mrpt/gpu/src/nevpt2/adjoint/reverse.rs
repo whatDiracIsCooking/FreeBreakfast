@@ -59,7 +59,6 @@ use fb_core_gpu::device::{
 };
 use fb_recipes::einsum::{Block, permute};
 
-use super::b_read::{BMo, BPieces};
 use super::backward::builders_backward;
 use super::forward::build;
 use super::functional::Functional;
@@ -67,9 +66,11 @@ use super::lambda::{LambdaAt, LambdaMo, WalkOnto, frame_bars, other_target};
 use super::layout::{Built, Holds, Shape, cut};
 use super::stage::{StreamedSeed, WalkStage, over_stage};
 use super::table::{Field, Field as F};
-use super::tile::{rows, tile_of};
 use crate::inputs::EnergyBars;
-use crate::integrals::{BHost, HostBlock, MoBlocks, Streamed, StreamedBars, streamed_scratch};
+use crate::integrals::{
+    BHost, BMo, BPieces, HostBlock, MoBlocks, Streamed, StreamedBars, lent, rows, streamed_scratch,
+    tile_of,
+};
 use crate::nevpt2::sc::ClassEnergies;
 
 /// The run `read` of `runs` to read and the run `write` to add onto, two
@@ -575,19 +576,6 @@ pub(in crate::nevpt2) fn reverse<'b, H: HostSliceMut<f64> + DerefMut<Target = [f
             scratch,
         },
     )
-}
-
-/// B lent from its pinned host end `b`, its first `len` doubles.
-pub(in crate::nevpt2) fn lent<H: DerefMut<Target = [f64]>>(
-    b: &Option<H>,
-    len: usize,
-) -> Result<&[f64]> {
-    match b.as_deref() {
-        Some(b) if b.len() >= len => Ok(&b[..len]),
-        _ => Err(Error::config(format!(
-            "nevpt2 streamed builders backwards: B's host end is away or under its {len} doubles"
-        ))),
-    }
 }
 
 /// [`reverse`], or, with a `stage` and B's host end beside it,

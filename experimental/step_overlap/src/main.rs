@@ -42,7 +42,7 @@ const CORE: usize = 88;
 const ACT: usize = 10;
 const VIRT: usize = 432;
 const N_MO: usize = CORE + ACT + VIRT;
-/// The tile cap, `fb_mrpt::nevpt2::adjoint::TILE_BYTES`: the source's
+/// The tile cap, `fb_mrpt::integrals::TILE_BYTES`: the source's
 /// slots together, and the bars'.
 const TILE: usize = (1 << 28) / 8;
 /// Batches a loop runs.

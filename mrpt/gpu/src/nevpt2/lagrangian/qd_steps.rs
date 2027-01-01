@@ -45,8 +45,8 @@ use super::{
     States, Tenants, on_the_host,
 };
 use crate::inputs::EnergyBars;
-use crate::integrals::Streamed;
-use crate::nevpt2::adjoint::{BRead, LambdaAt, LambdaMo, WalkOnto, WalkStage, other_target};
+use crate::integrals::{BRead, Streamed};
+use crate::nevpt2::adjoint::{LambdaAt, LambdaMo, WalkOnto, WalkStage, other_target};
 use crate::nevpt2::qd_adjoint::{self, Handoff, QdAdjoint, QdBuilt, SeedHandoff, Seeded};
 
 pub(super) mod downstream;

@@ -70,9 +70,8 @@ use super::back::{
 use crate::inputs::EnergyBars;
 #[cfg(doc)]
 use crate::integrals::h2e_adjoint;
-use crate::nevpt2::adjoint::{
-    Built, Field as F, Functional, Shape, cut, read, sc_adjoint, tile_of, whole,
-};
+use crate::integrals::tile_of;
+use crate::nevpt2::adjoint::{Built, Field as F, Functional, Shape, cut, read, sc_adjoint, whole};
 use crate::nevpt2::sc::ClassEnergies;
 use crate::nevpt2::tangent::builders_tangent;
 
@@ -110,8 +109,8 @@ impl Functional {
     /// turn; and the host end, the most of theirs.
     ///
     /// ```
-    /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-    /// use fb_mrpt::integrals::Counts;
+    /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+    /// use fb_mrpt::nevpt2::adjoint::Functional;
     ///
     /// let f = Functional {
     ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },

@@ -34,8 +34,7 @@ use fb_recipes::einsum::{Block, permute};
 use super::layout::{Built, Dims, Holds, Shape, put, split};
 use super::reverse::{read_write, whole};
 use super::table::{Build, Field, Field as F, Space, Term, dot, term};
-use super::tile::rows;
-use crate::integrals::LambdaRows;
+use crate::integrals::{LambdaRows, rows};
 use crate::intermediates::adjoint::{
     einsum_adjoint, einsum_adjoint_scratch, term_adjoint, term_adjoint_scratch,
 };

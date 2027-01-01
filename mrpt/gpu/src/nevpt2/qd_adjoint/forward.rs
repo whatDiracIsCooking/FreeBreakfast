@@ -19,8 +19,8 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::super::sc_adjoint::transition_len;
 use super::adjoint::{
-    BMo, BUILDS, Build, Built, Dims, Field, From, Functional, Holds, Shape, read, runs_forward,
-    split, terms, tile_of,
+    BUILDS, Build, Built, Dims, Field, From, Functional, Holds, Shape, read, runs_forward, split,
+    terms,
 };
 use super::dm3_traces::traces;
 use super::reversal::{off_diagonal, reversed};
@@ -28,7 +28,7 @@ use super::sizes::{arrays_len, own_len, own_lens, streamed_lens};
 #[cfg(doc)]
 use super::uniform::uniform_f3s;
 use crate::inputs::EnergyInputs;
-use crate::integrals::MoBlocks;
+use crate::integrals::{BMo, MoBlocks, tile_of};
 use crate::intermediates::{einsum, quadratic};
 
 /// `arrays` once [`builders`] has written them, and ε_SA on the host: the
@@ -195,11 +195,11 @@ fn build_forward(
 /// `gpu`'s stream (the module's "The functional").
 ///
 /// `h_mo` is `Cᵀ h C`, `n_mo²` row-major; `b_mo` is B over every orbital,
-/// [`super::adjoint::BMo`], whole on gpu0 or on its host end; `vectors`
-/// are over `alpha` and `beta` in the full layout, root r at `[r n_det,
-/// (r + 1) n_det)`, each of the swap `parity` its caller declares
-/// (`rdm3`'s and `trans_rdm3`'s, `fb_ci::rdm::Parity`). `arrays` takes its
-/// first [`arrays_len`] doubles, with `scratch` of
+/// [`BMo`], whole on gpu0 or on its host end; `vectors` are over `alpha`
+/// and `beta` in the full layout, root r at `[r n_det, (r + 1) n_det)`, each
+/// of the swap `parity` its caller declares (`rdm3`'s and `trans_rdm3`'s,
+/// `fb_ci::rdm::Parity`). `arrays` takes its first [`arrays_len`] doubles,
+/// with `scratch` of
 /// [`Functional::builders_scratch`]'s doubles and a host end of its pinned
 /// ones. γ_SA is `Σ_r weights[r] γ_r`. It waits on the stream for ε_SA,
 /// which it returns on the host with views of the arrays.

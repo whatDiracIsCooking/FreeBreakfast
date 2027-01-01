@@ -84,8 +84,7 @@ use fb_mcscf::nac::Combination;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::rotating_pairs;
 use fb_mrpt::class::Batch;
-use fb_mrpt::integrals::mo_blocks_least;
-use fb_mrpt::nevpt2::adjoint::TILE_BYTES;
+use fb_mrpt::integrals::{TILE_BYTES, mo_blocks_least};
 use fb_mrpt::nevpt2::lagrangian::Spans;
 use fb_mrpt::nevpt2::nac::{
     self, pc_pt2_transition_density_into, pc_scratch, sc_pt2_transition_density, sc_scratch,

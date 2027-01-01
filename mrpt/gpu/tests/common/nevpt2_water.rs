@@ -16,8 +16,8 @@ use fb_integrals::df_eri::{ActiveSpaceInto, EriManager};
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::fock::{self, Matrices};
 pub(crate) use fb_mcscf::testing::water::*;
-use fb_mrpt::integrals::Counts;
-use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
+use fb_mrpt::integrals::{Counts, TILE_BYTES};
+use fb_mrpt::nevpt2::adjoint::Functional;
 
 /// The functional's shape over a [`Shared`].
 pub(crate) trait Shape {
