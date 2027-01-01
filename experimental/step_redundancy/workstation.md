@@ -420,7 +420,9 @@ The gfx1200's columns are read in [`hip.md`](hip.md).
 ## Milestone 154's ports, in whole steps
 
 **The ports take 2.8 % off decapentaene's carried step and 3.7 % off PSB3's:
-24.11 → 23.44 s and 5.98 → 5.76 s (#7761).** The sigma they make cheaper was
+24.11 → 23.44 s and 5.98 → 5.76 s (#7761). On the L-RSB geometry they take at
+most 1.3 s of 659, 0.2 %; that step falls to 585 s, 11.2 %, by #7425, which is
+not theirs (#7762, [below](#the-l-rsb-geometry)).** The sigma they make cheaper was
 8.2 % and 4.3 % of a step, so a faster product alone could save no more than
 that; fewer CI iterations save the solver's own time too. Every bar holds: `step` against `cold`, and `cold` after against
 `cold` before. The macro iterations, J/K passes and Z-vector products did not
@@ -432,11 +434,13 @@ python3 experimental/step_redundancy/ports.py trace --system psb3 --before FBF
 uv run --group tools python experimental/step_redundancy/ports.py table
 ```
 
+`lrsb-cas10` and `plans` take `--lrsb`, as `ledger.py`'s do.
+
 **What ran.** `FBF` is the release binary of 281f7f22d, where the milestone was
 made; "after" is `main` at 0164d200c with the ports in. One RTX 3080, CUDA, one
 run each, under the card's lock, 2027-01-01. HIP was not run. Both sides are
-carried from one CASSCF at x₀, the "before" binary's, and all of a system's runs
-were in one window with the builds on the box held back.
+carried from one CASSCF at x₀, the "before" binary's. PSB3's runs were in one
+window with the builds on the box held back, and so were decapentaene's.
 
 - **No build is known to have run beside a quoted second.** Decapentaene's
   window, the traces and the overlap's were watched every second, and nothing
@@ -503,6 +507,39 @@ and #6761. The others that touch code this step runs:
 The rest is CASPT2's gradient (#7234 to #7273), the CASSCF and NEVPT2 cubics
 (#7716, #7747, #7749, #7753, #7772, #7773, #7780, #7781) and the records of
 #7659 and #7746, which this step does not run, and c6675c6c4, a test's counts.
+
+### The L-RSB geometry
+
+SA2-CAS(10,10), the same two binaries, `device_cap_mib = 8000`, one run each
+(#7762). Each run had a quiet window of its own, a before and its after in
+adjacent ones, and was watched every second: nothing built in any. The eight
+runs of the two paths held the card for 93 minutes.
+
+- **Every bar holds:** `step` against `cold` within 1.3e-7 hartree/bohr and
+  4.8e-8 relative after, 1.3e-7 and 4.7e-8 before; `cold` after against `cold`
+  before within 7.0e-10 and 1.6e-8. Macro iterations, products and J/K passes
+  are equal.
+- **The step falls by 73.9 s, and 72.5 of them are the class walks:**
+  backwards 272.2 → 203.7 s, forward 53.6 → 49.6 s. That is #7425, which copies
+  a streamed block beside the gemms. The plan grants both `step`s the same rows,
+  12 of Λ's 88 core rows and none of B's in the MO basis, and where nothing is
+  streamed, on the two small systems, the walks did not move. `cold` falls by
+  the same 67.8 and 3.5 s. The `[nevpt2]` step's walks, which are not
+  these, stayed at 64.9 and 64.7 s.
+- **The ports' share is at most 1.3 s:** 0.9 off the CASSCF, 0.27 of it in the
+  CI solves, and 0.4 off the Z-vectors. Stages no change touches differ by up to
+  0.08 s, so the CI solves' 0.41 → 0.14 s is seen, with #7775's part in it, and
+  the rest is a trend at most. The CG's sweeps and sigmas are within 0.5 %.
+- **The sigma is about 0.5 % of this step,** computed, not traced: about 3600
+  products at decapentaene's 0.84 ms, the same active space. CAS(12,12), where
+  a product costs 20 times more, was not run.
+- **`naf_threshold = 1e-3`** takes the energy step from 69.4 to 45.4 s,
+  34.6 %, and the walks with the projection to 63 %. The gap moves by 0.011 meV
+  (bar 1) and a state by 0.065 mhartree (bar 0.1).
+
+**Full L-RSB, SA2-CAS(12,12), is planned and not run.** The ports take 0.12 GiB
+off the packed scratch, the sigma's at the pivots, and the plan gives it to B's
+AO rows: 445 of 2578 against 338. The step's least is now 7.34 GiB.
 
 <!-- ledger.py: ports -->
 
@@ -649,4 +686,89 @@ The rest is CASPT2's gradient (#7234 to #7273), the CASSCF and NEVPT2 cubics
 - The step without its coupling, after, against `cold` after: max |Δg| 1.52e-07 hartree/bohr against 1e-06: pass
 - `naf_threshold = 0.001` keeps 519 of 976 functions and moves each state by at most 0.0036 mhartree, the gap of states 0 and 1 by -0.062 meV
 
+### The L-RSB geometry at SA2-CAS(10,10): before `281f7f22d`, after `0164d200c`, RTX 3080
+
+| s | `step` before | `step` after | `cold` before | `cold` after |
+|---|---:|---:|---:|---:|
+| The SCF and B's build (overlap to scf, seven steps) | 19.685 | 19.683 | 19.860 | 19.732 |
+| The CASSCF | 49.132 | 48.234 | 61.803 | 61.269 |
+| of it the CI solves | 0.408 | 0.139 | 0.466 | 0.169 |
+| of it the orbital steps, the CI response in them | 36.480 | 36.048 | 46.277 | 46.061 |
+| H̃'s point: h, B over every pair, F, the Hessian | 12.261 | 12.185 | 12.309 | 12.290 |
+| The forward builders: the shared arrays, the rest | 1.206 | 1.207 | 1.226 | 1.215 |
+| Each root's `rdm3` | 0.563 | 0.566 | 0.562 | 0.559 |
+| The pair's `trans_rdm3` | 0.122 | 0.121 | 0.122 | 0.122 |
+| E[W]'s walk forward | 53.553 | 49.612 | 53.540 | 49.994 |
+| The class walks backwards | 272.211 | 203.677 | 272.921 | 205.149 |
+| The RDM adjoints: `trans_rdm3_adjoint`'s hand-off | 0.588 | 0.563 | 0.581 | 0.566 |
+| The builders backwards | 4.783 | 4.771 | 4.791 | 4.776 |
+| The RDM adjoints: `rdm3_adjoint` | 3.276 | 3.276 | 3.293 | 3.298 |
+| rest: E[W] backwards | 0.593 | 0.592 | 0.595 | 0.593 |
+| The state's orbital source, z^c and Φ, right-hand side | 54.566 | 54.574 | 54.690 | 54.657 |
+| The Lagrangian's Z-vector | 34.419 | 34.131 | 112.476 | 112.293 |
+| The Lagrangian's symmetry gate | 0.000 | 0.000 | 37.975 | 38.072 |
+| h_PQ's orbital source, z^c and Φ, right-hand side | 30.165 | 30.214 | 30.226 | 30.181 |
+| h_PQ's Z-vector | 21.515 | 21.392 | 50.567 | 50.225 |
+| D^PT2's second forward walk of the diagonal pairs' kets | 1.033 | 0.900 | 1.039 | 0.933 |
+| The d^CAS + d^PT2 combination: its right-hand side, solved in h_PQ's Z-vector (#4843) | 0.725 | 0.723 | 0.725 | 0.728 |
+| rest: lagrangian | 0.415 | 0.398 | 0.003 | 0.003 |
+| The derivative passes' prelude: J/K at the point | 3.041 | 3.031 | 2.996 | 2.996 |
+| The derivative pass, an adjoint each | 92.579 | 92.616 | 92.576 | 92.573 |
+| The one-electron gradient, host | 1.856 | 1.891 | 1.842 | 2.026 |
+| The host sum: `gradient`'s metric terms | 0.144 | 0.138 | 0.136 | 0.144 |
+| The host sum: `nac`'s one-electron terms | 0.233 | 0.220 | 0.224 | 0.232 |
+| Every row under 0.05 s | 0.005 | 0.007 | 0.005 | 0.007 |
+| **The steps' runs** | **658.67** | **584.72** | **817.08** | **744.63** |
+
+| Count | `step` before | `step` after | `cold` before | `cold` after |
+|---|---:|---:|---:|---:|
+| CASSCF macro iterations | 4 | 4 | 5 | 5 |
+| CASSCF orbital Hessian products | 20 | 20 | 25 | 25 |
+| J/K passes: the CASSCF, the whole run | 142, 295 | 142, 295 | 185, 522 | 185, 522 |
+| Z-vector products, state 0, state 1, h_PQ (probe) | 10, 10, 13 (0) | 10, 10, 13 (0) | 31, 31, 34 (14) | 31, 31, 34 (14) |
+| CI iterations, the last macro iteration's not logged | 119 | 46 | 126 | 55 |
+| Sweeps of the CI response's CG | 1712 | 1705 | 4567 | 4508 |
+| Sigmas in the CI response: the CASSCF, the Z-vectors | 1185, 2192 | 1182, 2194 | 1461, 7567 | 1465, 7510 |
+| Syncs | 118369 | 120066 | 214906 | 216564 |
+| Device peak, planned | 7.81 GiB | 7.80 GiB | 7.79 GiB | 7.81 GiB |
+| Load average at the start | 4.2 | 2.2 | 4.9 | 4.2 |
+
+| s | before | after | after on before |
+|---|---:|---:|---:|
+| `step` | 658.67 | 584.72 | -11.2 % |
+| `[nevpt2]` alone, its run | 69.640 | 69.444 | -0.3 % |
+| with `naf_threshold = 0.001` |  | 45.400 |  |
+| the walks forward | 64.864 | 64.688 |  |
+| with the threshold, and its projection |  | 38.636 + 2.041 |  |
+
+- `step` after against `cold` after: max |Δg| 1.28e-07 hartree/bohr against 1e-06, the coupling's largest |Δ| 4.78e-08 relative against 1e-06: pass
+- `cold` after against `cold` before: max |Δg| 6.94e-10 hartree/bohr against 1e-06, the coupling's largest |Δ| 1.60e-08 relative against 1e-06: pass
+- `step` before against `cold` before: max |Δg| 1.25e-07 hartree/bohr against 1e-06, the coupling's largest |Δ| 4.73e-08 relative against 1e-06: pass
+- `naf_threshold = 0.001` keeps 1336 of 2578 functions and moves each state by at most 0.0650 mhartree, the gap of states 0 and 1 by +0.011 meV
+
 <!-- end: ports -->
+
+<!-- ledger.py: ports plans -->
+
+### Full L-RSB, SA2-CAS(12,12): planned at 8000 MiB, not run
+
+| Device 0 | RTX 3080, before `281f7f22d` | RTX 3080, after `0164d200c` |
+|---|---:|---:|
+| **The plan** | **accepted** | **accepted** |
+| outputs (sum) | 1.19 GiB | 1.19 GiB |
+| scratch (packed) | 6.14 GiB | 6.02 GiB |
+| blas workspace | 128.00 MiB | 128.00 MiB |
+| remainder | 364.18 MiB | 479.46 MiB |
+| total | 7.81 GiB | 7.81 GiB |
+| cap used | 7.81 GiB | 7.81 GiB |
+
+| Claim, in rank order | Step | RTX 3080, before `281f7f22d` | RTX 3080, after `0164d200c` |
+|---|---|---:|---:|
+| `EriRows` | eri | 338 of 2578, 364.18 MiB | 445 of 2578, 479.46 MiB |
+| `LambdaCore` | nevpt2_response | 0 of 87, 0 B | 0 of 87, 0 B |
+| `BMoCorners` | nevpt2_response | 0 of 518, 0 B | 0 of 518, 0 B |
+| `BMoWhole` | nevpt2_response | 0 of 1, 0 B | 0 of 1, 0 B |
+| `GammaStores` | df_gradient | 0 of 530, 0 B | 0 of 530, 0 B |
+| `LambdaRest` | nevpt2_response | 0 of 443, 0 B | 0 of 443, 0 B |
+
+<!-- end: ports plans -->
