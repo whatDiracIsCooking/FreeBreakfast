@@ -26,21 +26,26 @@
 //!    under [`PairRule::Whole`], whose [`Responded::tau`] is then what the
 //!    bars leave of τ_sr + 2 T_sr, zero in exact arithmetic. A pair of
 //!    unequal weights has V_rs = 0 and is a rotation row of τ_sr.
+//!
+//! [`Tenants::xms_rotation`](crate::caspt2::lagrangian::Tenants::xms_rotation)
+//! runs it on the multistate Lagrangian's tenants.
 
 use contracts::debug_requires;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Part, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_mcscf::zvector::rotating_pairs;
 
 use super::{Pair, over_roots, root_gap};
 use crate::caspt2::Space;
 use crate::caspt2::adjoint::XmsEnergy;
+#[cfg(doc)]
+use crate::caspt2::xms_adjoint::model_fock_adjoint_scratch;
 use crate::caspt2::xms_adjoint::{ModelFock, ModelFockBars, model_fock_adjoint, rotation_adjoint};
 use crate::nevpt2::adjoint::{BMo, BRead};
 use crate::nevpt2::lagrangian::{
-    Adjoints, CasPart, PairRule, Point, Responded, Response, Solved, Tenants as Downstream,
+    Adjoints, CasPart, Lent, PairRule, Point, Responded, Response, Solved, Tenants as Downstream,
 };
 
 /// The GPU the Lagrangian runs on: the privileged one.
@@ -65,7 +70,7 @@ pub struct RotationWork<'t, 'a, F> {
     /// The downstream's tenants, of
     /// [`Spans::downstream`](crate::nevpt2::lagrangian::Spans::downstream)
     /// whose shape's adjoint holds
-    /// [`model_fock_adjoint_scratch`](crate::caspt2::xms_adjoint::model_fock_adjoint_scratch)'s.
+    /// [`model_fock_adjoint_scratch`]'s.
     pub downstream: &'t mut Downstream<'a>,
     /// f̄'s `n_mo²` on gpu0.
     pub fock: &'t mut F,
@@ -94,10 +99,9 @@ pub struct RotationLagrangian {
 /// no CSF part.
 ///
 /// # Errors
-/// Before anything is enqueued, `InvalidConfig` for dynamic weights,
-/// [`root_gap`]'s for two input roots T couples within 1e-8 hartree, and
-/// [`rotation_adjoint`]'s for two model states. Then
-/// [`model_fock_adjoint`]'s, [`Downstream::phi`]'s and
+/// Before anything is enqueued, `InvalidConfig` for dynamic weights and
+/// [`root_gap`]'s for two input roots T couples within 1e-8 hartree. Then
+/// [`rotation_adjoint`]'s for two model states, [`model_fock_adjoint`]'s, [`Downstream::phi`]'s and
 /// [`Downstream::respond`]'s, `Numerical` for a Z-vector past the tolerance
 /// and for a block of the gate past 1e-8.
 ///
@@ -142,19 +146,6 @@ where
     let (n, u) = (point.weights.len(), &of.energy.rotation);
     let t = over_roots(of.pair, u);
     root_gap(of.pair, &t, point.energies)?;
-    // Ū = U T̃, row-major: T̃'s column J at `n J`.
-    let u_bar: Vec<f64> = (0..n * n)
-        .map(|kj| {
-            let column = &of.pair.t[kj % n * n..][..n];
-            u[kj / n * n..][..n]
-                .iter()
-                .zip(column)
-                .map(|(u, t)| u * t)
-                .sum()
-        })
-        .collect();
-    let seed = rotation_adjoint(&of.energy.model, u, &u_bar)?;
-
     let mm = of.space.n_mo().pow(2);
     let mut fock = part_mut(fock, 0, mm);
     {
@@ -165,28 +156,7 @@ where
         stream.zero(sums.lambda)?;
         stream.zero(&mut fock)?;
         stream.zero(&mut lent.y)?;
-        let (f_act, dm1) = of.energy.model_inputs();
-        let model = ModelFock {
-            space: of.space,
-            alpha: point.strings.0,
-            beta: point.strings.1,
-            vectors: point.roots,
-            dm1,
-            f_act,
-        };
-        let bars = ModelFockBars {
-            fock: &mut fock,
-            vectors: &mut lent.y,
-        };
-        model_fock_adjoint(
-            gpu,
-            lent.sigma,
-            &model,
-            &seed,
-            bars,
-            lent.host,
-            lent.scratch,
-        )?;
+        rotation_bars(gpu, point, of, 1.0, &mut fock, &mut lent)?;
     }
     let b = BRead::Lent(BMo::Device(of.b));
     let (phi, _) = downstream.phi(held, point, b, &part(&fock, 0, mm), false, sums)?;
@@ -209,4 +179,54 @@ where
     };
     let responded = downstream.respond(held, point, &cas, response, sums, solved)?;
     Ok(RotationLagrangian { t, phi, responded })
+}
+
+/// Adds `scale` times d^XMS's bars onto f̄ `fock` and `lent`'s ȳ (the
+/// module's step 1), in `lent`'s host end and scratch,
+/// [`model_fock_adjoint_scratch`]'s.
+///
+/// # Errors
+/// [`rotation_adjoint`]'s, before anything is enqueued, and
+/// [`model_fock_adjoint`]'s.
+#[track_caller]
+pub(in crate::caspt2) fn rotation_bars(
+    gpu: &GpuResources,
+    point: &Point<'_>,
+    of: &Rotation<'_>,
+    scale: f64,
+    fock: &mut impl DeviceSliceMut<f64>,
+    lent: &mut Lent<'_, '_>,
+) -> Status {
+    let (n, u) = (point.weights.len(), &of.energy.rotation);
+    // Ū = U T̃, row-major: T̃'s column J at `n J`.
+    let u_bar: Vec<f64> = (0..n * n)
+        .map(|kj| {
+            let column = &of.pair.t[kj % n * n..][..n];
+            let row = &u[kj / n * n..][..n];
+            scale * row.iter().zip(column).map(|(u, t)| u * t).sum::<f64>()
+        })
+        .collect();
+    let seed = rotation_adjoint(&of.energy.model, u, &u_bar)?;
+    let (f_act, dm1) = of.energy.model_inputs();
+    let model = ModelFock {
+        space: of.space,
+        alpha: point.strings.0,
+        beta: point.strings.1,
+        vectors: point.roots,
+        dm1,
+        f_act,
+    };
+    let bars = ModelFockBars {
+        fock,
+        vectors: &mut lent.y,
+    };
+    model_fock_adjoint(
+        gpu,
+        lent.sigma,
+        &model,
+        &seed,
+        bars,
+        lent.host,
+        lent.scratch,
+    )
 }

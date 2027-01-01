@@ -283,6 +283,7 @@ impl Method for Xms {
                 given,
                 energy: &energy,
                 w: &w,
+                rotation: None,
             };
             for &beta in s.extra.method.betas {
                 let dynamic = beta.map(at_beta).transpose()?;
@@ -303,6 +304,7 @@ impl Method for Xms {
             given,
             energy: &energy,
             w: &twice,
+            rotation: None,
         };
         let refused = solved(on, held, p, &mut working, &of, None, TOLERANCE).err();
         let raw = Raw {

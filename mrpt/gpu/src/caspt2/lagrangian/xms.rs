@@ -20,8 +20,9 @@
 //! The point is the CASSCF's in its canonical orbitals, f^SA's own frame.
 
 use contracts::debug_requires;
+use fb_ci::rdm::Parity;
 use fb_ci::sigma::SigmaSpans;
-use fb_core::error_handling::Result;
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, lt};
 use fb_core_gpu::budget::Layout;
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, part, part_mut};
@@ -32,6 +33,12 @@ use super::super::EffectiveHamiltonian;
 use super::super::adjoint::{
     AverageBars, AverageForward, AverageWork, Ends, Functional, Reversed, XmsEnergy, xms_adjoint,
     xms_energy,
+};
+#[cfg(doc)]
+use super::super::nac::Folded;
+use super::super::nac::{
+    Pair, RotatedStates, Rotation, RotationLagrangian, RotationWork, add_transition_density,
+    pt2_transition_density, pt2_transition_density_scratch, rotation_bars, rotation_lagrangian,
 };
 #[cfg(doc)]
 use super::Downstream;
@@ -76,6 +83,9 @@ pub struct Multistate<'g> {
     pub energy: &'g XmsEnergy,
     /// W over the rotated states, `n²`, symmetric, of trace 1 or 0.
     pub w: &'g [f64],
+    /// A coupling's pair, whose d^XMS at E_Q − E_P the functional is taken
+    /// with (`nac`'s "The fold"); `None` for E\[W\] alone.
+    pub rotation: Option<&'g Pair>,
 }
 
 /// What [`Tenants::xms_lagrangian`] returns beside the sums and the
@@ -94,13 +104,15 @@ pub struct MultistateLagrangian {
     pub inactive: Inactive,
     /// The mix the derivative pass takes, the Z-vector's products and
     /// residual, the gate's blocks, and [`Responded::tau`], zero in exact
-    /// arithmetic.
+    /// arithmetic; with [`Multistate::rotation`] it is d^XMS's own τ_sr at
+    /// E_Q − E_P, which d^CAS's cancels and no multiplier takes.
     pub responded: Responded,
 }
 
 impl Spans {
-    /// [`Spans::new`]'s, for [`Tenants::xms_forward`] and
-    /// [`Tenants::xms_lagrangian`] over `shape`'s roots.
+    /// [`Spans::new`]'s, for [`Tenants::xms_forward`],
+    /// [`Tenants::xms_lagrangian`] and a coupling's other functionals over
+    /// `shape`'s roots.
     ///
     /// # Errors
     /// [`Spans::new`]'s.
@@ -122,7 +134,10 @@ impl Spans {
         let sigma = SigmaSpans::new(&mut Layout::new(), shape.alpha, shape.beta)?;
         let forward = f.xms_scratch(shape.roots, dim, shape.width, lwork)?;
         let back = f.xms_adjoint_scratch(shape.roots, dim, shape.width, &sigma)?;
-        let adjoint = [forward.0.max(back.0), forward.1.max(back.1)];
+        let density = pt2_transition_density_scratch(&f.space, dim, Parity::None)?;
+        let stages = [forward, back, density];
+        let most = |of: fn(&(usize, usize)) -> usize| stages.iter().map(of).max().unwrap_or(0);
+        let adjoint = [most(|s| s.0), most(|s| s.1)];
         let arrays = f.xms_arrays_len(shape.roots, dim);
         Self::laid(device, pinned, f, shape, arrays, adjoint)
     }
@@ -165,6 +180,79 @@ impl Tenants<'_> {
         )
     }
 
+    /// D^X of `pair` into `out`, `n_mo²` column-major, after
+    /// [`Tenants::xms_forward`] at `point`, which returned `energy`:
+    /// [`pt2_transition_density`] at T̃, and with `level`
+    /// ([`Folded::level`]) Σ T_MN γ^MN over the input roots on its active
+    /// block.
+    ///
+    /// # Errors
+    /// [`pt2_transition_density`]'s; an upload's or a launch's failure.
+    ///
+    /// # Panics
+    /// If an earlier read through the tenants failed, which took a host end
+    /// with it.
+    #[debug_requires(
+        eq!(energy.model.len(), point.weights.len()) && eq!(pair.t.len(), energy.rotation.len())
+            && level.is_none_or(|t| t.len() == pair.t.len()),
+        "the forward and the pair are of the point's roots"
+    )]
+    #[debug_requires(eq!(out.len(), self.f.space.n_mo().pow(2)), "D is n_mo × n_mo")]
+    #[track_caller]
+    pub fn xms_transition_density(
+        &mut self,
+        held: &mut Held<'_>,
+        point: &Point<'_>,
+        energy: &XmsEnergy,
+        pair: &Pair,
+        level: Option<&[f64]>,
+        out: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        let (gpu, lent) = (held.gpu(GPU0), self.downstream.lend());
+        let states = RotatedStates {
+            space: &self.f.space,
+            alpha: point.strings.0,
+            beta: point.strings.1,
+            parity: Parity::None,
+            rotated: part(&self.arrays, self.f.arrays_len(), point.roots.len()),
+            solutions: &energy.states,
+        };
+        pt2_transition_density(gpu, &states, &pair.t, out, lent.host, lent.scratch)?;
+        match level {
+            Some(t) => {
+                let space = &self.f.space;
+                add_transition_density(gpu, space, energy, t, out, lent.host, lent.scratch)
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// d^XMS's Lagrangian alone, [`rotation_lagrangian`] on these tenants,
+    /// after [`Tenants::xms_forward`] at `point`, which returned `of`'s
+    /// energy.
+    ///
+    /// # Errors
+    /// [`rotation_lagrangian`]'s.
+    ///
+    /// # Panics
+    /// [`rotation_lagrangian`]'s.
+    #[track_caller]
+    pub fn xms_rotation<H: DeviceSliceMut<f64>, L: DeviceSliceMut<f64>, X: DeviceSliceMut<f64>>(
+        &mut self,
+        held: &mut Held<'_>,
+        point: &Point<'_>,
+        of: &Rotation<'_>,
+        response: Response<'_, '_, '_, '_>,
+        sums: &mut Adjoints<'_, H, &mut L, X>,
+        solved: &mut Solved<'_>,
+    ) -> Result<RotationLagrangian> {
+        let work = RotationWork {
+            downstream: &mut self.downstream,
+            fock: &mut self.fock,
+        };
+        rotation_lagrangian(held, point, of, work, response, sums, solved)
+    }
+
     /// E\[W\]'s Lagrangian at the CASSCF `point`, in its canonical
     /// orbitals (the module's steps), after
     /// [`Tenants::xms_forward`] there.
@@ -174,9 +262,9 @@ impl Tenants<'_> {
     ///
     /// # Errors
     /// Before anything is enqueued, `InvalidConfig` for a W whose trace is
-    /// neither 1 nor 0, or that is not symmetric to 1e-12 or not finite, and
-    /// for a root of no weight. Then [`xms_adjoint`]'s,
-    /// and [`Tenants::lagrangian`]'s from z^c on.
+    /// neither 1 nor 0, or that is not symmetric to 1e-12 or not finite, for
+    /// a root of no weight, and for a rotation at dynamic weights. Then
+    /// [`xms_adjoint`]'s, and [`Tenants::lagrangian`]'s from z^c on.
     ///
     /// # Panics
     /// If an earlier read through the tenants failed, which took a host end
@@ -210,6 +298,11 @@ impl Tenants<'_> {
         solved: &mut Solved<'_>,
     ) -> Result<MultistateLagrangian> {
         let omega = check_w(of.w, point.weights)?;
+        if of.rotation.is_some() && response.dynamic.is_some() {
+            return Err(Error::config(
+                "caspt2 coupling: d^XMS at dynamic weights is not built",
+            ));
+        }
         let at = functionals(point, &of.given);
         let (mm, all, ci) = (at.h.len(), at.b.len(), at.vectors.len());
         self.zero(held, sums)?;
@@ -230,12 +323,22 @@ impl Tenants<'_> {
         };
         let work = AverageWork {
             arrays: &mut self.arrays,
-            sigma: lent.sigma,
-            host: lent.host,
-            scratch: lent.scratch,
+            sigma: &mut *lent.sigma,
+            host: &mut *lent.host,
+            scratch: &mut *lent.scratch,
         };
         let options = of.given.options;
         let reversed = xms_adjoint(gpu, &self.f, &forward, of.w, options, &mut bars, work)?;
+        if let Some(pair) = of.rotation {
+            let rotation = Rotation {
+                space: &self.f.space,
+                energy: of.energy,
+                pair,
+                b: of.given.b,
+            };
+            let fock = &mut part_mut(&mut self.fock, 0, mm);
+            rotation_bars(gpu, point, &rotation, pair.ediff, fock, &mut lent)?;
+        }
         drop(stage);
 
         let stage = scope!(info, "inactive multipliers");

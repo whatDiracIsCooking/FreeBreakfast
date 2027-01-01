@@ -40,6 +40,7 @@ mod caspt2_lagrangian_stationarity_device;
 mod caspt2_multipliers_device;
 mod caspt2_multistate_device;
 mod caspt2_nac_device;
+mod caspt2_nac_fold_device;
 mod caspt2_nac_rotation_device;
 mod caspt2_open_shell_device;
 mod caspt2_outside_device;

@@ -25,7 +25,7 @@
 //! part comes with it. [`rotation_lagrangian`] is d^XMS's. Their pair terms
 //! `± 2 T_rs / (E_s − E_r)` cancel at equal weights, and each alone diverges
 //! where two CASSCF roots meet, so each alone is refused there
-//! ([`root_gap`]).
+//! ([`root_gap`]). Folded into h_PQ's solve ([`Folded`]), neither is formed.
 //!
 //! # D^PT2
 //!
@@ -45,6 +45,7 @@
 //! for (a, t), Si's for (t, i) and Sir's for (a, i). ρ^M is one transition
 //! between M̃ and Σ_N T_MN |Ñ⟩, a ket orthogonal to it.
 
+mod fold;
 mod rotation;
 
 use std::ops::DerefMut;
@@ -60,16 +61,19 @@ use fb_core_gpu::device::{
 };
 use fb_recipes::einsum::{Block, permute};
 
+pub use self::fold::Folded;
+pub(in crate::caspt2) use self::fold::add_transition_density;
+pub(in crate::caspt2) use self::rotation::rotation_bars;
 pub use self::rotation::{Rotation, RotationLagrangian, RotationWork, rotation_lagrangian};
 use super::classes::delta_up;
 use super::solve::up;
 use super::{EffectiveHamiltonian, Solution, Solved, Space};
 use crate::class::Class;
 use crate::integrals::Counts;
-pub use crate::nevpt2::nac::Pair;
 use crate::nevpt2::nac::{
     self as downstream, dm2_hole, pc_shape, rho_work, s1_len, s1_of, weights,
 };
+pub use crate::nevpt2::nac::{Pair, coupling};
 
 /// Returns the [`Pair`] of `heff`'s states `p` and `q`, bra and ket: W^PQ,
 /// T̃^PQ = ½ (R_P R_Qᵀ − R_Q R_Pᵀ) and the gap E_Q − E_P.
