@@ -14,29 +14,32 @@ means a card with fp64 at 1/2 of fp32: a GH200 (about 89 GiB usable) or an
 | PC walk, two sizes ([`pc_walk`](pc_walk.md), #7856) | **Port first** | Ket product 12.98 → 1.02 s; about 143 of 183.4 s of H₂CO PC-QD ("What a port should do") | The same: it saves waits, not flops | 1 |
 | Threaded host products ([`ccsd_products`](ccsd_products.md), #7860) | **Port** | 138.3 → 2.6 s of benzene's 1208.7 ("Over the whole Hessian") | The largest certain CCSD gain: these are 194.6 of 496 s on an A100 (the same) | 2 |
 | The CCSD sigma's memory ([`ccsd_solves`](ccsd_solves.md), #7859) | **Port** | 1.17 → 0.77 s a sigma for 152 MiB ("The sigma's own memory") | Not measured. Port 4 needs the bytes anyway | 3 |
-| CCSD sigma, m = 1 ([`ccsd_columns`](ccsd_columns.md), #7910) | **Port** | 2.8× a sigma ("What a port should take") | The same ratio: 2.9× fewer flops and 2.7× less of the rest ("What holds on which card") | 4 |
+| CCSD sigma, m = 1 ([`ccsd_columns`](ccsd_columns.md), #7910) | **Port** | 2.8× a sigma ("What a port should take") | Most of the gain: benzene's 39 columns from at most 101 s to about 20, estimated ([`ccsd_combined`](ccsd_combined.md), "Which conclusion holds where") | 4 |
 | One product a density, MP2 ([`mp2_response`](mp2_response.md), #7861) | **Port** | 10.1 → 9.0 s a batch of gly3, gfx1200 ("For the port") | 4 % of the phase's flops, a few lines | 5 |
 | Each pair once, DF-RHF ([`cross_terms`](cross_terms.md), #7862) | **Port**, mostly for small cards | gly5 26.2 → 19.3 s alone ("Measured") | About 1 s of gly10 ("What carries…") | 6 |
-| Last atom by translation; relative DIIS pivot (#7859) | **Port** | On benzene 1 sigma a column for 3 of 39 columns, not 15 to 17; the pivot 0.3 to 0.4 sigma a column ("What each lever is worth") | The same share: 3 of 3N + 3 columns | 7, 8 |
-| CCSD column axis (#7910) | **Port after 3 and 4** | 1.6× more at m = 4, for 382 MiB a column | The same flops ratio; 1.4× at decapentaene's size, derived there | 9 |
+| Last atom by translation; relative DIIS pivot (#7859) | **Port** | Together 9 % of benzene's sigma-columns (`ccsd_combined.md`, "What a port should do, in order") | 14 → 13 s, estimated; translation's share is 3 of 3N + 3 columns | 7, 8 |
+| CCSD column axis, and the update's norms on the card (#7910, #7912) | **Port after 3 and 4** | 1.6× a sigma at m = 4, for 382 MiB a column; the norms up to about 2 s | 20 → 14 s, estimated; 1.4× at decapentaene's size | 9 |
 | Explicit CP-CASSCF Hessian ([`casscf_response`](casscf_response.md), #7858) | **Port**, by size | 71.2 → 5.7 s and 84.4 → 11.0 s, decapentaene | About 2× there; at L-RSB K falls from about 150 s to about 4 ("Which conclusion…") | 10, 11 |
 | MP2 by pairs over a held T̃ (#7861) | **Port** | 0.70 of the flops, 0.80 of the seconds | 0.70 of the flops; more where T̃ is now formed often | 12 |
 | Φ in closed form ([`phi_batched`](phi_batched.md), #7854) | **Port** for memory | Scratch 21.61 → 0.58 GiB at L-RSB, 72× fewer flops | 12.2 GiB off either QD product at L-RSB | 13 |
 | Directions in batches ([`directions`](directions.md), [`directions_qd`](directions_qd.md), [`directions_degenerate`](directions_degenerate.md); #7855, #7908, #7909) | **Build** #5051 to #5055 | 346 → 62 MiB held; 34.4 → 59.8 s at one direction a batch | Memory, never time | the issues |
 | Stage sharing ([`stages`](stages.md), #7857) | **Only if L-RSB is wanted** | 160.9 → 68.9 GiB without the two stacks | Nothing else fits L-RSB | 14, 15 |
 | The PC multipliers' host loops (found by #7908) | **Only if L-RSB is wanted** | Not prototyped: 35 s a direction, estimated | 1.8 h of L-RSB | 16 |
-| CCSD in fp32 ([`ccsd_fp32`](ccsd_fp32.md), #7911) | **No port for a target** | 45.0 s for 39 columns on the 3080, 667 of 706 sigmas in fp32 | At most 1.9×, about 6 s of benzene ("A card with…") | none |
+| CCSD in fp32, one fp64 sigma a column ([`ccsd_fp32`](ccsd_fp32.md), #7911; #7912) | **Port last**, for larger molecules | 39 columns in 14.5 s with ports 4, 7, 8 and 9; 45.0 s alone | 1.3× on benzene, about 3 s; 1.6× at decapentaene's size, two to three minutes; both estimated | 17, 18 |
 | U held across walks (#7862) | **Not now** | gly5 26.2 → 12.8 s, 8.3 s with each pair once | One or two kernel passes of gly10; none at L-RSB | none |
 | Srsi's closed form (#7856) | **No port** | No class leads once the sizes are fixed ("Limits") | 3.3× fewer flops of a small part | none |
-| CCSD preconditioners (#7859) | **No port** | The diagonal costs 0.75 sigma on benzene; the ring costs more than it saves | The same | none |
+| CCSD preconditioners; a DIIS history of 16 (#7859, #7912) | **No port** | The diagonal costs 0.75 sigma on benzene; 16 pairs save no time beside fp32, for 951 MiB | History: about 1 s of benzene, estimated. `[ccsd] diis_space` sets it already | none |
 
-**For a 3080 user**, two of the "none" rows pay: `carry` in fp32 straight
-after port 4, and U pinned (gly10's cross terms 786 → 163 s with port 6,
-predicted, `cross_terms.md`, "gly10, predicted").
+**For a 3080 user** the order differs in two places. CCSD's fp32 (17, 18)
+goes straight after port 4. U pinned pays: gly10's cross terms go from 786 to
+163 s with port 6, predicted (`cross_terms.md`, "gly10, predicted").
 
-**#7912 is not in yet.** It runs ports 3, 4, 7, 8 and 9 together and may
-change the order of 7 to 9, the DIIS history against m above all.
-<!-- #7912: result goes here -->
+**The CCSD solves together** (`ccsd_combined.md`, #7912). Benzene's 39 columns
+take 14.5 s on the 3080 against 797.8 in today's step, measured at four
+columns a sigma with fp32. The Hessian's 1208.7 s would be about 425, derived
+there, and about 290 with port 2's 136 s off too (derived here). On a target
+card the two sigma ports give most of it, and fp32 waits for molecules whose
+turn is mostly flops.
 
 ## L-RSB
 
@@ -132,7 +135,7 @@ So Φ takes the same 12.2 GiB off PC-QD as off SC-QD, which
 | `df_hessian` | 41.5 | 32.1 | |
 | `nevpt2_hessian_skeleton` | 33.8 | 28.4 | |
 | `nevpt2_eigenvector_response` | 23.2 | 21.6 | |
-| `casscf_hessian_response` | 42.9 | 4.3 | 4.8 by #7917 alone; port 10's build peaks at 23.2 |
+| `casscf_hessian_response` | 42.9 | 4.3 | 4.8 once #7917 lands; port 10's build peaks at 23.2 |
 | `nevpt2_response` | 8.0 | | `baseline.md`, "L-RSB, the plan alone" |
 
 None of them sets the peak. **Host**: L-RSB's plan pins 31.8 GiB and takes 43.9 GiB of
@@ -142,7 +145,7 @@ GiB. Port 10's matrix adds 7.1 if it is held there.
 **A limit on `stages.md`.** It says all of `SaSpans` is unread beside a QD
 `[nevpt2]`. That holds at fixed weights. With dynamic weights the columns'
 pass reads three of its spans (`v`, `y`, `h_io`), 0.68 GiB of the 38.1. #7917
-drops the rest.
+is open and is to drop the rest.
 
 ## Who the batched NEVPT2 Hessian is for
 
@@ -187,7 +190,7 @@ checks it.
 ## The ports, in order
 
 One PR each. None is filed; the owner approves first. 1 to 8 are small and
-certain.
+certain. 14 to 16 are only for L-RSB. 17 and 18 come last on a target card.
 
 1. fb-mrpt: PC's multipliers' tangent given the walks' scratch, the product's pinned end a useful batch
 2. ccsd_hessian_amplitudes: the per-coordinate host products by threaded dgemm
@@ -197,14 +200,16 @@ certain.
 6. fb-integrals: `df_hessian`'s cross terms, each coordinate pair once
 7. ccsd_hessian_amplitudes: the last atom's three columns by translation
 8. fb-recipes: the DIIS solve's pivot test relative to the matrix
-9. fb-cc: the first-order solves over several columns a sigma
+9. fb-cc: the first-order solves over several columns a sigma, the update's norms on the card
 10. fb-mcscf: the CP solve's orbital Hessian as an explicit matrix
 11. casscf_hessian_response: the explicit orbital Hessian where the plan has room
 12. fb-mp2: the response phase by pairs over a held T̃
 13. fb-mrpt: Φ's tangent in closed form, a batch of aux rows at a time
-14. fb-core-gpu: step scratch packed by stage *(only for L-RSB)*
-15. nevpt2_hessian_response: its scratch packed by stage *(only for L-RSB, after #5055 and 14)*
-16. fb-mrpt: PC's multipliers' tangent off the one host thread *(only for L-RSB)*
+14. fb-core-gpu: step scratch packed by stage
+15. nevpt2_hessian_response: its scratch packed by stage
+16. fb-mrpt: PC's multipliers' tangent off the one host thread
+17. fb-recipes: `permute` in fp32
+18. fb-cc: the first-order solves by fp32 sigmas, one fp64 sigma a column
 
 #5051 to #5055 can run beside all of them but 1, 13 and 15, which share
 fb-mrpt files. 1 goes before them.
@@ -223,7 +228,11 @@ Their pages stay as they are.
 - **`casscf_response.md`, "Counts"**: L-RSB's 42.9 GiB of
   `casscf_hessian_response` is not mostly the ERI buffer. 38.1 of it is the
   unread `SaSpans` (`stages.md`, "Spans no path reads").
-- **`ccsd_solves.md`, "Flops, bytes and the host"**: benzene's ladder is
-  1.84e11 flops a sigma, not 1.2e11 (#7910's recount).
+- **`ccsd_solves.md`, "Flops, bytes and the host"**: the DIIS Gram is not
+  one new column a turn. `DiisRing::extrapolate`
+  (`recipes/gpu/src/diis/ring.rs`) forms all of it: 2 k² (o²v² + ov) flops at
+  k pairs, 1.0e9 on benzene at 16. Small all the same.
+- **`ccsd_columns.md`, "Measured: one sigma"**: it says `ccsd_solves.md` puts
+  today's ladder at 1.2e11 flops. That page now has 1.84e11.
 - **`pc_walk.md`**: batches of 16 losing by 4.8× is the 3080's. On the
   gfx1200 the same run gave 1.05×.
