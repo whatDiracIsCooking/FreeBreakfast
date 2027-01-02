@@ -6,7 +6,7 @@
 //! cc-pVDZ at every width, and one direction's rerun with a partner. Exits
 //! 1 past a bar. `directions_qd --size [--scratch <dir>]`: the same
 //! molecule in cc-pVTZ, at one and three directions a batch.
-//! `directions_qd --host`: the host loops' rate alone, with no card.
+//! `directions_qd --host`: what L-RSB's prediction reads, with no card.
 //!
 //! The transform, the W pass and the rotation terms are `directions`' own.
 
@@ -16,7 +16,7 @@
     reason = "a prototype's own plans and host arrays; it reads its results back"
 )]
 
-mod host_rate;
+mod lrsb;
 #[path = "../directions/rotation.rs"]
 mod rotation;
 mod state;
@@ -245,7 +245,10 @@ fn size(scratch: &Path) -> Result<bool> {
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     if args == ["--host"] {
-        host_rate::run();
+        if let Err(e) = lrsb::print() {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
         return;
     }
     let larger = args.first().is_some_and(|a| a == "--size");

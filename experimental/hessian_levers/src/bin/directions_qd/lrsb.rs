@@ -1,14 +1,32 @@
-//! Times the host loops a PC direction's multipliers and rows take for
-//! Srsi, at a shape with L-RSB's twelve modes and too many rows for a cache.
+//! What L-RSB's prediction reads that no card is needed for
+//! (`directions_qd.md`, "L-RSB"): the host loops' rate, the multipliers'
+//! tangent's round trips and the crates' scratch lengths at its extents.
 //!
 //! The loops are `Mults`, `solve_tangent`'s, `moments`' and `r_tangent`'s
 //! (`mrpt/gpu/src/nevpt2/pc_hvp/multipliers.rs`), and `Scaled`'s and
 //! `Tangent`'s (`pc_hvp/rows.rs`), each private there, on one thread as
 //! there, with the device's part left out. Srsi alone is timed: its rows are
-//! 4 in 5 of L-RSB's.
+//! 7 in 10 of L-RSB's.
 
 use std::hint::black_box;
 use std::time::Instant;
+
+use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
+use fb_ci::strings::StringSet;
+use fb_core::error_handling::Result;
+use fb_core_gpu::budget::Layout;
+use fb_mrpt::class::Batch;
+use fb_mrpt::functional::Functional;
+use fb_mrpt::integrals::{Counts, TILE_BYTES};
+use fb_mrpt::nevpt2::hessian_product::qd_pc_hessian_product_scratch;
+
+/// L-RSB: `C₂₄H₃₆N⁺` in cc-pVDZ / cc-pVDZ-JKFIT, CAS(12,12), two roots.
+const LRSB: Counts = Counts {
+    aux: 2578,
+    core: 87,
+    act: 12,
+    virt: 431,
+};
 
 /// The kept modes, Srsi's at twelve active orbitals.
 const M: usize = 12;
@@ -145,7 +163,7 @@ impl Mults {
 }
 
 /// Prints each loop's seconds and nanoseconds a row element (a tuple's mode).
-pub fn run() {
+fn run() {
     let draw = |n: usize, lo: f64| -> Vec<f64> {
         (0..n).map(|i| lo + (0.7 * i as f64).sin().abs()).collect()
     };
@@ -181,4 +199,82 @@ pub fn run() {
     println!(
         "{total:.2} ns an element a ket and direction, {COUNT} tuples of {M} modes, one thread"
     );
+}
+
+/// The multipliers' tangent's round trips a ket and direction over `c` with
+/// `bras` bras at tiles of d² and every mode kept, and the row elements (a
+/// tuple's mode) its host loops pass over.
+fn round_trips(c: &Counts, bras: usize) -> (usize, usize) {
+    let (o, a, v) = (c.core, c.act, c.virt);
+    // Each class's tuples, its dimension and its shares; Sijr's runs stop at
+    // each virtual's n_core² tuples.
+    let classes = [
+        (v, a.pow(3), 1, 1),
+        (o, a.pow(3), 1, 1),
+        (o * o, a, 1, v),
+        (v * v * o, a, 2, 1),
+        (v * v, a * a, 1, 1),
+        (o * o, a * a, 1, 1),
+        (v * o, 2 * a * a, 1, 1),
+    ];
+    classes
+        .iter()
+        .fold((0, 0), |(trips, elements), &(t, d, shares, times)| {
+            // A put and a read a set, then six puts and a read.
+            let run = 2 * (shares + bras) + 7;
+            (
+                trips + times * t.div_ceil(d) * run,
+                elements + times * t * d,
+            )
+        })
+}
+
+/// Prints the host loops' rate, then L-RSB's round trips and scratch.
+///
+/// # Errors
+/// The crates' sizing functions'.
+pub fn print() -> Result<()> {
+    run();
+    let h2co = Counts {
+        aux: 218,
+        core: 6,
+        act: 3,
+        virt: 79,
+    };
+    for (name, c, roots) in [("H₂CO cc-pVTZ", h2co, 3), ("L-RSB", LRSB, 2)] {
+        let (trips, elements) = round_trips(&c, roots - 1);
+        println!(
+            "{name}, {roots} kets: {} round trips and {:.3e} row elements a direction",
+            roots * trips,
+            (roots * elements) as f64
+        );
+    }
+    let f = Functional {
+        counts: LRSB,
+        frozen: 0,
+        electrons: 12,
+        tile_bytes: TILE_BYTES,
+    };
+    let set = StringSet::new(12, 6)?;
+    let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set)?;
+    // syevd's work at the largest order, 1 + 6n + 2n², LAPACK's.
+    let d = LRSB.act.pow(3);
+    let lwork = 1 + 6 * d + 2 * d * d;
+    let gib = |len: usize| (8 * len) as f64 / f64::from(1 << 30);
+    for count in 1..=4 {
+        let of = (Batch::Budget, lwork);
+        let (device, pinned, _) = qd_pc_hessian_product_scratch(&f, &sigma, 2, count, of)?;
+        println!(
+            "L-RSB, {count} directions a batch: the product's scratch {:.2} GiB, pinned {:.2}",
+            gib(device),
+            gib(pinned)
+        );
+    }
+    let (m2, k, n_det) = (530 * 530, 183, sigma.dim(CiLayout::Full));
+    println!(
+        "L-RSB: an n_aux n_mo² slab {:.2} GiB, the stacks (five of n_mo², ċ, Λ_c) {:.2}",
+        gib(LRSB.aux * m2),
+        gib(k * (5 * m2 + 2 * 2 * n_det))
+    );
+    Ok(())
 }
