@@ -62,7 +62,10 @@ pub use phi::{phi_tangent, phi_tangent_scratch, qd_phi_tangent, qd_phi_tangent_s
 pub use qd_body::{qd_adjoint_tangent, qd_adjoint_tangent_scratch};
 pub(super) use qd_chunk::qd_orthonormal;
 pub(super) use qd_pc::pc_qd_walk_back;
-pub use qd_pc::{QdPcHessianProduct, qd_pc_hessian_product, qd_pc_hessian_product_scratch};
+pub use qd_pc::{
+    QdPcHessianProduct, QdPcLifted, block_refusal, qd_pc_hessian_product,
+    qd_pc_hessian_product_scratch,
+};
 pub use qd_pc_uniform::{
     QdPcUniformHessianProduct, qd_pc_uniform_hessian_product, qd_pc_uniform_hessian_product_pool,
     qd_pc_uniform_hessian_product_scratch,

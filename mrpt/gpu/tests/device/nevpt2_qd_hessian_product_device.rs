@@ -96,15 +96,15 @@
 //! - **One root**: at root 0 of weight 1 and W = \[1\], h̄, Λ, X and A
 //!   whole and y's part ⊥ c against `pc_hessian_product`'s at the same
 //!   floor, within 1e-10 of the field's largest element.
-//! - **FollowsTheRootSigns**: along (0, 0, raw ċ) with a partner that
-//!   moves nothing (so no block is refused), root 0 negated with its part
+//! - **FollowsTheRootSigns**: along (0, 0, raw ċ), whatever block its
+//!   lifts refuse (`QdPcLifted::unchecked`), root 0 negated with its part
 //!   of ċ and W's row and column off the diagonal gives the same lifts and
 //!   the same product but root 0's ẏ negated, within 1e-10 of the largest
 //!   (the C++'s `kGaugeTolerance`, the walk's rounding); the raw ċ at the
 //!   negated roots, another direction, moves a lift by more than 1e-6 of
 //!   the largest (`kGaugeMoved`).
-//! - **RefusesBadInputs**: root 1 moved by 1e-8 c_0 and one partner for
-//!   five directions, each `InvalidConfig` naming it and the product.
+//! - **RefusesBadInputs**: root 1 moved by 1e-8 c_0, `InvalidConfig`
+//!   naming it and the product.
 //!
 //! The C++'s `A1B2FixtureRefusesTheExpectedBlocks` needs a converged C2v
 //! point at the chain.
@@ -228,12 +228,10 @@ struct Got {
     /// The step's pool (`qd_sc_hessian_product_pool`'s slabs at
     /// the roots): its slabs, and those free after every SA2 product.
     pool: [usize; 2],
-    /// PC-QD's (`PcProbe`): the partners of the wrong length refused, and
-    /// along the gauge's direction each run's lifts, `[ket][class]` end to
-    /// end, and product: at the roots, at root 0 negated with its part of
-    /// the direction and W's row and column, and at the negated roots
-    /// with the raw ċ.
-    partners: Option<(ErrorKind, String)>,
+    /// PC-QD's (`PcProbe`) along the gauge's direction: each run's lifts,
+    /// `[ket][class]` end to end, and product: at the roots, at root 0
+    /// negated with its part of the direction and W's row and column, and
+    /// at the negated roots with the raw ċ.
     flips: Vec<(Vec<f64>, Fields)>,
 }
 
@@ -1231,13 +1229,11 @@ impl Step<Run<ProbeOutput, Write>> for PcProbe {
             let wd = got.wd.clone();
             let lwork = s.lwork;
             // The product at `weights` and `w` over the roots (or the
-            // skewed buffer's) along the first `count` directions, the
-            // partners `count` directions from `partner`'s `(at, count)`.
+            // skewed buffer's) along the first `count` directions.
             let mut product = |bufs: &mut Bufs,
                                (weights, w, skew): (&[f64], &[f64], bool),
                                count: usize,
-                               slot: Option<&[f64]>,
-                               partner: Option<(usize, usize)>| {
+                               slot: Option<&[f64]>| {
                 let ny = weights.len() * dim;
                 let Bufs {
                     vectors,
@@ -1255,7 +1251,6 @@ impl Step<Run<ProbeOutput, Write>> for PcProbe {
                     ..
                 } = bufs;
                 let vectors = if skew { &*skewed } else { &*vectors };
-                let (at, len) = partner.unwrap_or((0, 0));
                 qd_pc_hessian_product(
                     gpu,
                     &f,
@@ -1270,11 +1265,6 @@ impl Step<Run<ProbeOutput, Write>> for PcProbe {
                         part(&*c_dot, 0, count * ny),
                         slot,
                     ),
-                    (
-                        part(&*h_dot, at * m2, len * m2),
-                        part(&*b_dot, at * qm2, len * qm2),
-                        part(&*c_dot, at * ny, len * ny),
-                    ),
                     &mut part_mut(product, 0, count * product_len(&f, ny)),
                     (host, host_info, work, &*pool),
                     &mut scratch,
@@ -1282,22 +1272,18 @@ impl Step<Run<ProbeOutput, Write>> for PcProbe {
                 )
             };
 
-            // The skewed roots and partners not one a direction, refused.
-            got.skewed = product(bufs, (&SA2, &W, true), K, None, None)
-                .err()
-                .map(|e| (e.kind, e.to_string()));
-            got.partners = product(bufs, (&SA2, &W, false), K, None, Some((0, 1)))
+            // The skewed roots, refused.
+            got.skewed = product(bufs, (&SA2, &W, true), K, None)
                 .err()
                 .map(|e| (e.kind, e.to_string()));
 
             // The SA2 product, every direction with its weight slot.
-            let result = product(bufs, (&SA2, &W, false), K, Some(&wd), None)?;
+            let result = product(bufs, (&SA2, &W, false), K, Some(&wd))?.checked()?;
             got.p_dot = result.p_dot;
             got.sa = fields(gpu, (&bufs.product, K), (m2, qm2, ny), &mut bufs.host)?;
             got.roots = roots.clone();
 
-            // The root signs: along (0, 0, raw ċ) with a still partner,
-            // at the roots, at root 0 negated with its ċ and W's row and
+            // The root signs: along (0, 0, raw ċ), at the roots, at root 0 negated with its ċ and W's row and
             // column, and at the negated roots with the raw ċ.
             let flip = |v: &[f64]| -> Vec<f64> {
                 v.iter()
@@ -1318,7 +1304,7 @@ impl Step<Run<ProbeOutput, Write>> for PcProbe {
                 let mut both = cd.clone();
                 both.extend(&still);
                 upload(gpu, &both, &mut bufs.c_dot, &mut bufs.host)?;
-                let result = product(bufs, (&SA2, &w, true), 1, None, Some((1, 1)))?;
+                let result = product(bufs, (&SA2, &w, true), 1, None)?.unchecked();
                 let lifts: Vec<f64> = result.lifts[0]
                     .lifts
                     .iter()
@@ -1341,7 +1327,7 @@ impl Step<Run<ProbeOutput, Write>> for PcProbe {
                 .collect();
             upload(gpu, &cd_one, &mut bufs.c_dot, &mut bufs.host)?;
             got.root = roots[..dim].to_vec();
-            product(bufs, (&[1.0], &[1.0], false), K, None, None)?;
+            product(bufs, (&[1.0], &[1.0], false), K, None)?.checked()?;
             got.qd_one = fields(gpu, (&bufs.product, K), (m2, qm2, dim), &mut bufs.host)?;
             let len = K * product_len(&f, dim);
             pc_hessian_product(
@@ -1411,19 +1397,14 @@ fn the_qd_pc_product_is_symmetric_follows_the_root_signs_and_one_root_is_pcs() {
     let ny = SA2.len() * dim;
 
     // RefusesBadInputs.
-    for (what, refused, names) in [
-        ("roots 1e-8 off orthonormal", &got.skewed, "orthonormal"),
-        ("one partner for five directions", &got.partners, "partners"),
-    ] {
-        let (kind, message) = refused.clone().expect("refused");
-        println!("{what}: {message}");
-        assert_eq!(kind, ErrorKind::InvalidConfig, "{what}: {message}");
-        assert!(message.contains(names), "{what}: {message}");
-        assert!(
-            message.contains("nevpt2::qd_pc_hessian_product"),
-            "{what}: {message}"
-        );
-    }
+    let (kind, message) = got.skewed.clone().expect("refused");
+    println!("roots 1e-8 off orthonormal: {message}");
+    assert_eq!(kind, ErrorKind::InvalidConfig, "{message}");
+    assert!(message.contains("orthonormal"), "{message}");
+    assert!(
+        message.contains("nevpt2::qd_pc_hessian_product"),
+        "{message}"
+    );
 
     // At one root it is pc_hessian_product's.
     let (qd, one) = (&got.qd_one, &got.single);

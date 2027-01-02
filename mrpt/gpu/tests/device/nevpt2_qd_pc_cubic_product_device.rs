@@ -252,7 +252,6 @@ pub(crate) fn evaluate(
                 .unwrap();
                 (got.adjoint.walked, got.phi, got.lifts, got.p_ddot)
             } else {
-                let none = part(&hd, 0, 0);
                 let mut got = qd_pc_hessian_product(
                     &gpu,
                     &f,
@@ -262,12 +261,13 @@ pub(crate) fn evaluate(
                     (&w, zp),
                     (BATCH, FLOOR, lwork),
                     (line.0, line.1, line.2, None),
-                    (none, none, none),
                     &mut product,
                     ends,
                     &mut scratch,
                     &mut info,
                 )
+                .unwrap()
+                .checked()
                 .unwrap();
                 (got.adjoint.walked, got.phi, got.lifts.remove(0), Vec::new())
             };

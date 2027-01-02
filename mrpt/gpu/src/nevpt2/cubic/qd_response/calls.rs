@@ -89,7 +89,7 @@ pub(super) fn walk(
 /// refuses a block its lifts along the generator u refuse.
 ///
 /// # Errors
-/// The product's.
+/// The product's, and PC's refused block's (`QdPcLifted::checked`).
 pub(super) fn qd_hessian_product(
     gpu: &GpuResources,
     at: At<'_>,
@@ -126,12 +126,12 @@ pub(super) fn qd_hessian_product(
             at.wz,
             (BATCH, p.pc.floor, p.pc.lwork),
             directions,
-            none,
             into,
             (end, p.h_info, work, pool),
             scratch,
             p.info,
-        )
+        )?
+        .checked()
         .map(|got| (Vec::new(), got.p_dot)),
     }
 }

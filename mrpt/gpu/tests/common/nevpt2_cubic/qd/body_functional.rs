@@ -431,7 +431,6 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                                 (&e.w, z),
                                 (BATCH, PC_FLOOR, s.lwork),
                                 (stacks.0, stacks.1, stacks.2, $slot),
-                                none,
                                 &mut part_mut(&mut bufs.first, 0, len),
                                 (
                                     &mut bufs.host,
@@ -441,7 +440,8 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                                 ),
                                 &mut own,
                                 &mut *info,
-                            )?;
+                            )?
+                            .checked()?;
                         }
                     }
                 };

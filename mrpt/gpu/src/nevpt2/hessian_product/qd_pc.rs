@@ -11,13 +11,13 @@
 //! one store of every ket's, the first chunk's, every later chunk's walk
 //! backwards each ket's fixed walk at them, and
 //! Sijrs SC's at tr W; along each direction, first the Schur lift on every
-//! model state (`qd_hvp`'s `pc_effective_hamiltonian_lifts`), a block
-//! [`PcQdLifts::refused`] along the direction and its partner refused
-//! `Numerical`, then `qd_hvp`'s `pc_effective_hamiltonian_hvp` over those
-//! base walks. The partners serve the refusal alone: PC has no empty
-//! perturbers, so no walk reads them, and they carry no weight slot, as
-//! SC-QD's. At one root the lifts are the same call's, along u = ċ − (c·ċ) c
-//! per |u|², with no bra to overlap or refuse a block with.
+//! model state (`qd_hvp`'s `pc_effective_hamiltonian_lifts`), then
+//! `qd_hvp`'s `pc_effective_hamiltonian_hvp` over those base walks. PC has
+//! no empty perturbers, so a direction takes no partner. The product raises
+//! nothing for a block the lifts refuse: it is a [`QdPcLifted`], which its
+//! caller asks for the refusal. At one root the lifts are the same call's,
+//! along u = ċ − (c·ċ) c per |u|², with no bra to overlap or refuse a block
+//! with.
 
 use std::cell::RefCell;
 use std::ops::DerefMut;
@@ -47,7 +47,7 @@ use super::qd_sc::qd_sc_hessian_product;
 #[cfg(doc)]
 use super::qd_sc::qd_sc_hessian_product_scratch;
 use super::qd_sc::{qd_product_fixed, qd_product_set};
-use super::sc::{Directions, Ends, Lens, Point, Sets, Walks, product_len};
+use super::sc::{Directions, Ends, Lens, Point, Walks, product_len};
 use crate::class::{Batch, Class};
 use crate::functional::Functional;
 use crate::inputs::{EnergyBars, EnergyInputs};
@@ -63,13 +63,14 @@ use crate::nevpt2::pc_lift::LIFT_OVERLAP;
 use crate::nevpt2::qd_adjoint::qd_adjoint;
 use crate::nevpt2::qd_adjoint::{Handoff, QdAdjoint, QdBuilt};
 use crate::nevpt2::qd_hvp::{
-    PcQdLifts, pc_effective_hamiltonian_hvp, pc_effective_hamiltonian_hvp_scratch,
+    LiftBlock, PcQdLifts, pc_effective_hamiltonian_hvp, pc_effective_hamiltonian_hvp_scratch,
     pc_effective_hamiltonian_lifts, pc_effective_hamiltonian_lifts_scratch,
 };
 use crate::nevpt2::sc_adjoint::{Seed, joined, reverse as sc_reverse, transition_len};
 use crate::{class_solve, zc};
 
-/// What [`qd_pc_hessian_product`] returns beside the product.
+/// What [`qd_pc_hessian_product`] returns beside the product, once its
+/// [`QdPcLifted`] is asked.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct QdPcHessianProduct {
@@ -84,6 +85,58 @@ pub struct QdPcHessianProduct {
     pub lifts: Vec<PcQdLifts>,
     /// ṗ_r of direction k at `k n + r`, as [`QdScHessianProduct::p_dot`].
     pub p_dot: Vec<f64>,
+}
+
+/// [`qd_pc_hessian_product`]'s result before its lifts are read for a
+/// refused block.
+///
+/// A direction whose own lifts refuse a block ([`PcQdLifts::refused`]) has
+/// fields in the product but no Hessian (`docs/nevpt2_hessian.md`, "PC").
+/// Nothing of the result is read until the caller says who refuses it:
+/// [`Self::checked`] does, or [`Self::unchecked`] leaves it to the caller.
+///
+/// ```compile_fail,E0609
+/// use fb_mrpt::nevpt2::hessian_product::QdPcLifted;
+///
+/// fn p_dot(got: QdPcLifted) -> Vec<f64> {
+///     got.p_dot
+/// }
+/// ```
+///
+/// ```
+/// use fb_core::error_handling::Result;
+/// use fb_mrpt::nevpt2::hessian_product::QdPcLifted;
+///
+/// fn p_dot(got: QdPcLifted) -> Result<Vec<f64>> {
+///     Ok(got.checked()?.p_dot)
+/// }
+/// ```
+#[must_use = "its lifts may refuse a block: `checked` raises it"]
+#[derive(Clone, Debug)]
+pub struct QdPcLifted(QdPcHessianProduct);
+
+impl QdPcLifted {
+    /// Returns the result where no direction's own lifts refuse a block.
+    ///
+    /// # Errors
+    /// `Numerical` for the first direction that has one
+    /// ([`block_refusal`]).
+    pub fn checked(self) -> Result<QdPcHessianProduct> {
+        for (at, own) in self.0.lifts.iter().enumerate() {
+            if let Some(block) = own.refused(own).first() {
+                return Err(block_refusal(at, block));
+            }
+        }
+        Ok(self.0)
+    }
+
+    /// Returns the result with no block refused: the caller names the
+    /// refused pairs of directions itself, by
+    /// [`PcQdLifts::refused_pairs`] over every direction's `lifts`.
+    #[must_use]
+    pub fn unchecked(self) -> QdPcHessianProduct {
+        self.0
+    }
 }
 
 /// [`qd_pc_hessian_product`]'s name in its errors.
@@ -123,8 +176,7 @@ fn qd_pc_product_work(
 /// `count` sets, the sigma `sigma` lays out and the walk's `batch`.
 ///
 /// `lwork` is syevd's work at every order up to the largest basis: a
-/// direction one set and a partnered one two, as
-/// [`qd_sc_hessian_product_scratch`]'s; the held head that one's, every
+/// direction one set, as [`qd_sc_hessian_product_scratch`]'s; the held head that one's, every
 /// root's base walks' S, K and S₁ and its bras' transition metrics beside
 /// it (one store of them, ket after ket), and the more of
 /// [`qd_adjoint_tangent_scratch`]'s at PC's pair walks and lifts and
@@ -187,9 +239,8 @@ struct PcQdWalks<'r, 's, I> {
     batch: Batch,
     floor: f64,
     pool: &'r HeldPool,
-    /// Every direction's raw ċ, and every partner's or none.
+    /// Every direction's raw ċ.
     raw: Part<'r, f64>,
-    partners: Part<'r, f64>,
     /// The direction the next second walk runs along, of all of them.
     next: usize,
     store: PartMut<'s, f64>,
@@ -229,8 +280,7 @@ impl<I: HostSliceMut<i32> + DerefMut<Target = [i32]>> PcQdWalks<'_, '_, I> {
     /// direction's lifts.
     ///
     /// # Errors
-    /// `Numerical` for a block the lifts refuse along the direction and
-    /// its partner (itself without one); the lifts' and the walk's.
+    /// The lifts' and the walk's.
     fn second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &mut self,
         along: &QdAlong<'_, '_>,
@@ -245,20 +295,10 @@ impl<I: HostSliceMut<i32> + DerefMut<Target = [i32]>> PcQdWalks<'_, '_, I> {
         } = room;
         let at = self.next;
         self.next += 1;
-        let (raw, partners, ny) = (self.raw, self.partners, self.vectors.len());
+        let (raw, ny) = (self.raw, self.vectors.len());
         let pairs = along.x.pairs();
-        // The Schur lift on every model state, before the walk: along the
-        // direction and its partner (itself without one).
         let direction = part(&raw, at * ny, ny);
-        let own = self.lifts(&pairs, &along.dot.pairs(), direction, host, scratch)?;
-        let other = match along.partner {
-            Some(p) => {
-                let partner = part(&partners, at * ny, ny);
-                Some(self.lifts(&pairs, &p.pairs(), partner, host, scratch)?)
-            }
-            None => None,
-        };
-        lift_refusal(at, &own, other.as_ref())?;
+        let lifts = self.lifts(&pairs, &along.dot.pairs(), direction, host, scratch)?;
         let len = self.store.len();
         pc_effective_hamiltonian_hvp(
             self.gpu,
@@ -275,7 +315,7 @@ impl<I: HostSliceMut<i32> + DerefMut<Target = [i32]>> PcQdWalks<'_, '_, I> {
             (&mut *host, &mut *self.host_info),
             (&mut *scratch, &mut self.info),
         )?;
-        Ok(own)
+        Ok(lifts)
     }
 
     /// The Schur lift on every model state at `pairs` along the direction
@@ -303,29 +343,22 @@ impl<I: HostSliceMut<i32> + DerefMut<Target = [i32]>> PcQdWalks<'_, '_, I> {
     }
 }
 
-/// Refuses direction `at` where its lifts `own` and its partner's `other`
-/// (its own without one) refuse a block, naming every block.
-fn lift_refusal(at: usize, own: &PcQdLifts, other: Option<&PcQdLifts>) -> Status {
-    let blocks = own.refused(other.unwrap_or(own));
-    if blocks.is_empty() {
-        return Ok(());
-    }
-    let named: Vec<String> = blocks
-        .iter()
-        .map(|b| {
-            format!(
-                "the coupling ({}, {})'s {:?}, ket {}'s null modes lifting with t* {:.3e} along \
-                 the direction and {:.3e} along its partner",
-                b.bra, b.ket, b.class, b.ket, b.steps[0], b.steps[1]
-            )
-        })
-        .collect();
-    Err(Error::numerical(format!(
-        "{QD_PC_WHO}: direction {at} has no Hessian on {} block(s), each ket's null modes past \
-         {LIFT_OVERLAP} units of first-order overlap with the bra along both (Eq. qd-pcfail): {}",
-        blocks.len(),
-        named.join("; ")
-    )))
+/// Returns the `Numerical` refusal of direction `at` for a block of its
+/// lifts and a partner's ([`PcQdLifts::refused`]), naming the coupling, the
+/// class and both t*.
+///
+/// The one text of a refused block: [`QdPcLifted::checked`] raises it for a
+/// direction alone, and `nevpt2_hessian_response` joins one for each pair
+/// of [`PcQdLifts::refused_pairs`].
+#[must_use]
+pub fn block_refusal(at: usize, b: &LiftBlock) -> Error {
+    Error::numerical(format!(
+        "{QD_PC_WHO}: direction {at} has no Hessian on 1 block(s), each ket's null modes past \
+         {LIFT_OVERLAP} units of first-order overlap with the bra along both (Eq. qd-pcfail): \
+         the coupling ({}, {})'s {:?}, ket {}'s null modes lifting with t* {:.3e} along the \
+         direction and {:.3e} along its partner",
+        b.bra, b.ket, b.class, b.ket, b.steps[0], b.steps[1]
+    ))
 }
 
 /// The directions one chunk of [`qd_pc_hessian_product`] takes in `room`
@@ -333,31 +366,18 @@ fn lift_refusal(at: usize, own: &PcQdLifts, other: Option<&PcQdLifts>) -> Status
 /// one direction's doubles of each field.
 ///
 /// # Errors
-/// `InvalidConfig` for partners neither none nor one a direction, or a
-/// room under one direction's; the walks' scratch's.
+/// `InvalidConfig` for a room under one direction's; the walks' scratch's.
 fn qd_pc_width(
     at: &Point<'_>,
     sigma: &Sigma<'_>,
     batch: Batch,
     lwork: usize,
-    sets: &Sets<'_>,
+    count: usize,
     per: Lens,
     room: usize,
 ) -> Result<usize> {
     let (f, n) = (at.f, at.weights.len());
-    let (directions, partners) = (&sets.directions, &sets.partners);
     let n_det = per.c / n.max(1);
-    let count = directions.h.len() / per.h;
-    let partnered = !(partners.h.is_empty() && partners.b.is_empty() && partners.c.is_empty());
-    if partnered && partners.lens() != directions.lens() {
-        return Err(Error::config(format!(
-            "{QD_PC_WHO}: the partners are none or one a direction: {} doubles of ḣ, {} of Ḃ and \
-             {} of ċ for {count} directions",
-            partners.h.len(),
-            partners.b.len(),
-            partners.c.len()
-        )));
-    }
     let layout = fb_ci::sigma::Layout::Full;
     let zc = zc::lens(
         f,
@@ -371,7 +391,7 @@ fn qd_pc_width(
     let (need, _) = qd_pc_product_work(f, n, n_det, (batch, lwork), zc)?;
     let (fixed, set) = (
         qd_product_fixed(f, n, n_det) + n * store_len(&f.counts, n),
-        (1 + usize::from(partnered)) * qd_product_set(f, n, n_det),
+        qd_product_set(f, n, n_det),
     );
     let width = (room.saturating_sub(fixed + need) / set).min(count);
     if (count > 0 && width == 0) || room < fixed + need {
@@ -710,31 +730,25 @@ where
 /// (`[hessian] pc_floor`), `lwork` as [`qd_pc_hessian_product_scratch`]
 /// takes it.
 ///
-/// Its arguments are [`qd_sc_hessian_product`]'s, and the product, its
-/// layout and ṗ the same. `partners` is empty or one a direction, laid out
-/// as the directions but for ẇ, and pairs each direction with its partner
-/// for the Schur lift's block refusal alone: PC has no empty perturbers,
-/// so no walk reads it. It returns
+/// Its arguments are [`qd_sc_hessian_product`]'s but the partners, of which
+/// it takes none, and the product, its layout and ṗ the same. It returns
 /// [`qd_adjoint()`]'s result over PC's elements, Φ^SA, each direction's
-/// [`PcQdLifts`] and ṗ. The host end and `work` hold
+/// [`PcQdLifts`] and ṗ, behind the [`QdPcLifted`] that asks its caller who
+/// refuses a block. The host end and `work` hold
 /// [`qd_pc_hessian_product_scratch`]'s, `info` and `host_info` one `i32`
 /// each, and `pool` [`pc_hessian_product_pool`]'s slabs at the roots,
 /// every one back in it by the return; the directions are taken in chunks
 /// of the most `scratch` holds.
 ///
 /// # Errors
-/// `InvalidConfig`, before the adjoint runs, for a `partners` neither
-/// empty nor one a direction, a scratch under one direction's (two sets
-/// where partnered), an extent past the BLAS's 32-bit dispatch, or two
+/// `InvalidConfig`, before the adjoint runs, for a scratch under one
+/// direction's, an extent past the BLAS's 32-bit dispatch, or two
 /// roots whose overlap is more than 1e-10 from δ_rs; then
 /// [`qd_adjoint_tangent`]'s, the walks' (a class the energy refuses,
 /// `InvalidConfig` for a `pool` with no free slab to hold a field, a ket
 /// kept under 1e-10 of its metric's largest eigenvalue, `Numerical`
-/// naming the state), the lifts', **`Numerical` for a direction whose
-/// lifts and its partner's refuse a block** (`docs/nevpt2_hessian.md`,
-/// "PC": a ket's null modes past 100 units of first-order overlap with
-/// another state along both), naming every block with its coupling, class
-/// and both t*, [`qd_builders_tangent`]'s, [`zc::adjoint`]'s, Φ^SA's and
+/// naming the state), the lifts' (but no block they refuse:
+/// [`QdPcLifted`]), [`qd_builders_tangent`]'s, [`zc::adjoint`]'s, Φ^SA's and
 /// [`source_tangent`]'s; a gemm's, a read's, a copy's or a permute's
 /// failure.
 ///
@@ -811,19 +825,17 @@ pub fn qd_pc_hessian_product<H, I>(
     (w, z): (&[f64], Part<'_, f64>),
     (batch, floor, lwork): (Batch, f64, usize),
     directions: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
-    partners: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
     product: &mut impl DeviceSliceMut<f64>,
     (host, host_info, work, pool): (&mut Option<H>, &mut Option<I>, &mut [f64], &HeldPool),
     scratch: &mut impl DeviceSliceMut<f64>,
     info: &mut impl DeviceSliceMut<i32>,
-) -> Result<QdPcHessianProduct>
+) -> Result<QdPcLifted>
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
     let (h_dot, b_dot, c_dot, w_dot) = directions;
     let directions = Directions::from((h_dot, b_dot, c_dot));
-    let partners = Directions::from(partners);
     let (m, q, n) = (f.n_mo(), f.counts.aux, weights.len());
     let ny = vectors.len();
     let (m2, bq) = (m * m, q * m * m);
@@ -843,11 +855,9 @@ where
         z,
         who: QD_PC_WHO,
     };
-    let sets = Sets {
-        directions,
-        partners,
-    };
-    let width = qd_pc_width(&point, sigma, batch, lwork, &sets, per, scratch.len())?;
+    let none = part(&h_mo, 0, 0);
+    let none = Directions::from((none, none, none));
+    let width = qd_pc_width(&point, sigma, batch, lwork, count, per, scratch.len())?;
 
     let (store, mut scratch) = split_at_mut(scratch, n * store_len(&f.counts, n));
     let walks = RefCell::new(PcQdWalks {
@@ -860,7 +870,6 @@ where
         floor,
         pool,
         raw: directions.c,
-        partners: partners.c,
         next: 0,
         store,
         bases: Vec::new(),
@@ -885,7 +894,7 @@ where
                     set: directions.run(k, width, per),
                     w_dot: w_dot.map(|w| &w[k * n..(k + width) * n]),
                 },
-                partners: partners.run(k, width, per),
+                partners: none,
             },
             QdProduct {
                 product: &mut *product,
@@ -916,10 +925,10 @@ where
     }
     let (adjoint, phi) =
         first.ok_or_else(|| Error::config(format!("{QD_PC_WHO}: no chunk ran")))?;
-    Ok(QdPcHessianProduct {
+    Ok(QdPcLifted(QdPcHessianProduct {
         adjoint,
         phi,
         lifts,
         p_dot,
-    })
+    }))
 }

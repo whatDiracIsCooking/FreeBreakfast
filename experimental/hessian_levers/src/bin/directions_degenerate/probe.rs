@@ -132,7 +132,6 @@ impl Room<'_, '_> {
                 vec![got.energies.classes.each_ref().map(|c| c.kept)]
             }
             Some(qd) => {
-                let none = part(&along, 0, 0);
                 let got = qd_pc_hessian_product(
                     gpu,
                     &s.f,
@@ -142,12 +141,12 @@ impl Room<'_, '_> {
                     (&qd.w, z),
                     settings,
                     (t.0, t.1, t.2, None),
-                    (none, none, none),
                     &mut out,
                     ends,
                     self.work,
                     self.info,
-                )?;
+                )?
+                .checked()?;
                 let walked = &got.adjoint.walked;
                 walked
                     .iter()

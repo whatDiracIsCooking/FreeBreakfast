@@ -562,7 +562,6 @@ impl Step<Run<QdOutput, ()>> for QdProbe {
             upload(held, &got.cd, &mut bufs.c_dot, &mut bufs.host)?;
 
             let len = K * product_len(&f, ny);
-            let none = part(&bufs.h_dot, 0, 0);
             for (scratch, narrow, into) in [
                 (&mut one, true, &mut got.chunked),
                 (&mut every, false, &mut got.whole),
@@ -586,12 +585,12 @@ impl Step<Run<QdOutput, ()>> for QdProbe {
                         part(&bufs.c_dot, 0, K * ny),
                         None,
                     ),
-                    (none, none, none),
                     &mut part_mut(&mut bufs.product, 0, len),
                     (end, &mut bufs.host_info, &mut bufs.work, &bufs.pool),
                     scratch,
                     &mut bufs.info,
-                )?;
+                )?
+                .checked()?;
                 let mut scalars = result.p_dot;
                 scalars.push(result.phi);
                 *into = (download(held, &bufs.product, len, &mut bufs.host)?, scalars);

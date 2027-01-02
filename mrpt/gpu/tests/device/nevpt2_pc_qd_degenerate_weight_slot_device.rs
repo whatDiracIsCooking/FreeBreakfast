@@ -245,10 +245,6 @@ impl Step<Run<Output, ()>> for Probe {
         })
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the point, the two parts, then the other way round"
-    )]
     fn compute(
         out: &mut Output,
         view: &View<'_, Run<Output, ()>, Self>,
@@ -332,7 +328,6 @@ impl Step<Run<Output, ()>> for Probe {
             upload(held, &vec![0.0; K * m2], &mut bufs.h_dot, &mut bufs.host)?;
             upload(held, &vec![0.0; K * qm2], &mut bufs.b_dot, &mut bufs.host)?;
             let len = K * product_len(&f, ny);
-            let none = part(&bufs.h_dot, 0, 0);
             qd_pc_hessian_product(
                 held.gpu(0),
                 &f,
@@ -347,7 +342,6 @@ impl Step<Run<Output, ()>> for Probe {
                     part(&bufs.c_dot, 0, K * ny),
                     Some(&w_dot),
                 ),
-                (none, none, none),
                 &mut part_mut(&mut bufs.product, 0, len),
                 (
                     &mut bufs.host,
@@ -357,7 +351,8 @@ impl Step<Run<Output, ()>> for Probe {
                 ),
                 &mut scratch,
                 &mut bufs.info,
-            )?;
+            )?
+            .checked()?;
             let h_bar = download(held, &bufs.product, K * m2, &mut bufs.host)?;
             let [pp, qq] = pair.map(|o| o * (m + 1));
             got.a = (0..K)

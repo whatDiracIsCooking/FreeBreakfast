@@ -648,6 +648,22 @@ impl PcQdLifts {
         }
         Vec::new()
     }
+
+    /// Every pair of the directions `lifts` that refuses a block
+    /// ([`Self::refused`]), by its indices and with that block: each
+    /// direction with itself in order, then each i < j, i first.
+    #[must_use]
+    pub fn refused_pairs(lifts: &[Self]) -> Vec<((usize, usize), LiftBlock)> {
+        let k = lifts.len();
+        (0..k)
+            .map(|i| (i, i))
+            .chain((0..k).flat_map(|i| (i + 1..k).map(move |j| (i, j))))
+            .flat_map(|(i, j)| {
+                let blocks = lifts[i].refused(&lifts[j]);
+                blocks.into_iter().map(move |b| ((i, j), b))
+            })
+            .collect()
+    }
 }
 
 /// Returns the `(device, pinned)` doubles of scratch

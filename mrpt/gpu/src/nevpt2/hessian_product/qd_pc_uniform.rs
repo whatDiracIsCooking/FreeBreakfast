@@ -558,8 +558,7 @@ fn uniform_through_h<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// conditioning floor `floor` (`[hessian] pc_floor`), `lwork` as
 /// [`qd_pc_uniform_hessian_product_scratch`] takes it.
 ///
-/// Its arguments are [`qd_pc_hessian_product`]'s but the partners, which it
-/// takes none of, and the product, its layout and ṗ the same. It returns
+/// Its arguments are [`qd_pc_hessian_product`]'s, and the product, its layout and ṗ the same. It returns
 /// [`qd_adjoint()`]'s result over the uniform elements, Φ^SA, each
 /// direction's lifts and ṗ. The host end and `work` hold
 /// [`qd_pc_uniform_hessian_product_scratch`]'s, `info` and `host_info` one
@@ -629,10 +628,7 @@ fn uniform_through_h<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     ),
     "product holds every direction's"
 )]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "qd_pc_hessian_product's but the partners"
-)]
+#[expect(clippy::too_many_arguments, reason = "qd_pc_hessian_product's")]
 #[expect(
     clippy::type_complexity,
     reason = "the directions with their weight slot, as qd_uniform_adjoint_tangent takes them"
