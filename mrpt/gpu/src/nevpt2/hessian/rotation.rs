@@ -12,7 +12,7 @@
 //!
 //! For symmetric M, h̄ and Λ, ⟨N_I, O(M, κ)⟩ = ⟨κ, X(M)⟩ with
 //! X(M) = 2 (M_h h̄ + Σ_Q M_Q Λ_Q), X_N = X(I) the source term. Per
-//! coordinate: X(t_A) from t's ḣ and Ḃ; Y_A = X(O(I, κ^A)) =
+//! coordinate: X(t_A) from t's ḣ and Ḃ ([`rotation_x`]); Y_A = X(O(I, κ^A)) =
 //! κᵀ X_N + 2 h κ h̄ + 2 Σ_Q B_Q κ Λ_Q; and X(I^A) = X(t_A) − Y_A. Then
 //!
 //! ```text
@@ -20,17 +20,17 @@
 //! κ_oo row_AB = ½ (⟨κ_oo^B, [X_N, κ_nr^A]⟩ + ⟨κ_oo^A, [X_N, κ_nr^B]⟩)
 //! ```
 //!
-//! κ the total, each a Gram matrix of `n_mo²` stacks ([`rotation_terms`]).
-//! The κ_oo rows are Z · g's, by BCH's term on the mixed pairs and the
-//! Z-vector equation; E_cas's are zero at the converged CASSCF, and N's own
-//! κ_oo terms are in t's κ, so the product, τκ and κκ carry them. Each is
-//! symmetric by construction.
+//! κ the total, each a Gram matrix of `n_mo²` stacks ([`rotation_terms`]),
+//! τκ's taken as ⟨κ, X(t)⟩ less κκ's ⟨κ, Y⟩. The κ_oo rows are Z · g's, by
+//! BCH's term on the mixed pairs and the Z-vector equation; E_cas's are
+//! zero at the converged CASSCF, and N's own κ_oo terms are in t's κ, so
+//! the product, τκ and κκ carry them. Each is symmetric by construction.
 
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
-use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::{eq, le};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part, PartMut,
     part, part_mut, split_at_mut,
@@ -55,8 +55,8 @@ pub struct RotationTerms {
 }
 
 /// The `(device, pinned)` doubles [`rotation_terms`] takes over `k`
-/// coordinates: X_N, X(t), Y, V and κ_oo (`n_mo²` a coordinate), a work
-/// `n_mo²`, κ Λ (`n_aux n_mo²`) and a Gram matrix; and a host end of k².
+/// coordinates: X_N, Y, V and κ_oo (`n_mo²` a coordinate), a work `n_mo²`,
+/// κ Λ (`n_aux n_mo²`) and a Gram matrix; and a host end of k².
 ///
 /// ```
 /// use fb_mrpt::functional::Functional;
@@ -64,12 +64,12 @@ pub struct RotationTerms {
 /// use fb_mrpt::nevpt2::hessian::rotation_scratch;
 ///
 /// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };
-/// assert_eq!(rotation_scratch(&f, 3), (2 * 121 + 4 * 3 * 121 + 10 * 121 + 9, 9));
+/// assert_eq!(rotation_scratch(&f, 3), (2 * 121 + 3 * 3 * 121 + 10 * 121 + 9, 9));
 /// ```
 #[must_use]
 pub fn rotation_scratch(f: &Functional, k: usize) -> (usize, usize) {
     let m2 = f.n_mo() * f.n_mo();
-    (2 * m2 + 4 * k * m2 + f.counts.aux * m2 + k * k, k * k)
+    (2 * m2 + 3 * k * m2 + f.counts.aux * m2 + k * k, k * k)
 }
 
 /// The lengths [`rotation_terms`] reads its stacks by and the extents it
@@ -85,26 +85,18 @@ struct Extents {
     stride: i64,
 }
 
-/// The point and the adjoint [`rotation_terms`] is taken at.
+/// The point and the adjoint [`rotation_terms`] is taken at, and X_N.
 struct Point<'a> {
     h_mo: Part<'a, f64>,
     b_mo: Part<'a, f64>,
     h_bar: Part<'a, f64>,
     lambda: Part<'a, f64>,
+    x_n: Part<'a, f64>,
 }
 
-/// The coordinates' stacks: ḣ, Ḃ, κ and κ_nr.
-struct Stacks<'a> {
-    t_h: Part<'a, f64>,
-    t_b: Part<'a, f64>,
-    kappa: Part<'a, f64>,
-    kappa_nr: Part<'a, f64>,
-}
-
-/// The scratch a coordinate's stage writes: the stacks of X(t), Y and V,
-/// the `n_mo²` work and κ Λ.
+/// The scratch a coordinate's stage writes: the stacks of Y and V, the
+/// `n_mo²` work and κ Λ.
 struct Tenants<'a, 'b> {
-    x_t: &'a mut PartMut<'b, f64>,
     y: &'a mut PartMut<'b, f64>,
     v: &'a mut PartMut<'b, f64>,
     work: &'a mut PartMut<'b, f64>,
@@ -150,34 +142,77 @@ fn rotation_extents(m: usize, q: usize, k: usize) -> Result<Extents> {
 fn x_of(
     gpu: &GpuResources,
     e: &Extents,
-    at: &Point<'_>,
+    h_bar: &Part<'_, f64>,
+    lambda: &Part<'_, f64>,
     m_h: &Part<'_, f64>,
     m_b: &Part<'_, f64>,
     out: &mut PartMut<'_, f64>,
 ) -> Status {
     let (mi, qmi) = (e.mi, e.qmi);
     gpu.gemm(
-        OP_N, OP_N, mi, mi, mi, 2.0, m_h, mi, &at.h_bar, mi, 0.0, out, mi,
+        OP_N, OP_N, mi, mi, mi, 2.0, m_h, mi, h_bar, mi, 0.0, out, mi,
     )?;
     gpu.gemm(
-        OP_T, OP_N, mi, mi, qmi, 2.0, m_b, qmi, &at.lambda, qmi, 1.0, out, mi,
+        OP_T, OP_N, mi, mi, qmi, 2.0, m_b, qmi, lambda, qmi, 1.0, out, mi,
     )
 }
 
-/// Forms coordinate `i`'s X(t_i), Y_i and V_i into their stacks.
+/// Forms X(t_j) = 2 (ḣ_j h̄ + Σ_Q Ḃ_jQ Λ_Q) of each direction j of a batch
+/// into `x`, `n_mo²` column-major a direction from its start.
+///
+/// The batch is its `(h_dot, b_dot)` (the total tangent's, `n_mo²` and
+/// `n_aux n_mo²` a direction, symmetric) at the adjoint `(h_bar, lambda)`
+/// [`rotation_terms`] takes, on gpu0: two gemms a direction and no
+/// scratch. A direction's X does not depend on the batch it is in, so a
+/// caller that holds Ḃ a batch at a time fills its stack of X a batch at a
+/// time.
+///
+/// # Errors
+/// `InvalidConfig` for an extent past the BLAS's 32-bit dispatch, before
+/// anything is enqueued; a gemm's failure.
+#[debug_requires(
+    eq!(h_bar.len(), f.n_mo() * f.n_mo()) && eq!(lambda.len(), f.counts.aux * h_bar.len()),
+    "h̄ is n_mo² and Λ n_aux n_mo²"
+)]
+#[debug_requires(
+    eq!(h_dot.len() % h_bar.len(), 0) && eq!(b_dot.len(), f.counts.aux * h_dot.len()),
+    "the batch is whole directions"
+)]
+#[debug_requires(le!(h_dot.len(), x.len()), "x holds n_mo² a direction")]
+#[track_caller]
+pub fn rotation_x(
+    gpu: &GpuResources,
+    f: &Functional,
+    h_bar: Part<'_, f64>,
+    lambda: Part<'_, f64>,
+    h_dot: Part<'_, f64>,
+    b_dot: Part<'_, f64>,
+    x: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let m2 = f.n_mo() * f.n_mo();
+    let b = h_dot.len() / m2;
+    let e = rotation_extents(f.n_mo(), f.counts.aux, b)?;
+    for j in 0..b {
+        let (h_j, b_j) = (part(&h_dot, j * m2, m2), part(&b_dot, j * e.bq, e.bq));
+        let mut x_j = part_mut(x, j * m2, m2);
+        x_of(gpu, &e, &h_bar, &lambda, &h_j, &b_j, &mut x_j)?;
+    }
+    Ok(())
+}
+
+/// Forms coordinate `i`'s Y_i and V_i into their stacks.
 #[track_caller]
 fn coordinate_stacks(
     gpu: &GpuResources,
     e: &Extents,
     at: &Point<'_>,
-    stacks: &Stacks<'_>,
-    x_n: &Part<'_, f64>,
+    kappa: &Part<'_, f64>,
+    kappa_nr: &Part<'_, f64>,
     i: usize,
     to: Tenants<'_, '_>,
 ) -> Status {
     let &Extents {
         m2,
-        bq,
         mi,
         qi,
         qmi,
@@ -185,23 +220,10 @@ fn coordinate_stacks(
         ..
     } = e;
     let (h_mo, b_mo, h_bar, lambda) = (&at.h_mo, &at.b_mo, &at.h_bar, &at.lambda);
-    let Tenants {
-        x_t,
-        y,
-        v,
-        work,
-        kl,
-    } = to;
-    let ki_ = part(&stacks.kappa, i * m2, m2);
-    let nr = part(&stacks.kappa_nr, i * m2, m2);
-    x_of(
-        gpu,
-        e,
-        at,
-        &part(&stacks.t_h, i * m2, m2),
-        &part(&stacks.t_b, i * bq, bq),
-        &mut part_mut(x_t, i * m2, m2),
-    )?;
+    let x_n = &at.x_n;
+    let Tenants { y, v, work, kl } = to;
+    let ki_ = part(kappa, i * m2, m2);
+    let nr = part(kappa_nr, i * m2, m2);
     // Y_i = κᵀ X_N + 2 h κ h̄ + 2 Σ_Q B_Q κ Λ_Q, (Λ_Q κᵀ) per slab as
     // Λ's [Q, q] slab times κᵀ.
     let mut yi = part_mut(y, i * m2, m2);
@@ -237,11 +259,11 @@ fn coordinate_stacks(
 /// They are taken at the adjoint `(h_bar, lambda)` (`n_mo²` and `n_aux
 /// n_mo²`, symmetric, in `sc_adjoint`'s layouts: E_corr's and Φ's summed,
 /// or the QD Lagrangian's) and the point `(h_mo, b_mo)`; `stacks` the
-/// coordinates' ḣ and Ḃ (the total tangent's, `n_mo²` and `n_aux n_mo²` a
-/// coordinate) and κ (the total) and κ_nr (`n_mo²` column-major each), on
-/// gpu0. Per coordinate five gemms and a strided-batched one, then three
-/// Gram matrices, each down through the host end. `scratch` and the host
-/// end hold [`rotation_scratch`]'s.
+/// coordinates' X(t) ([`rotation_x`]'s at the same adjoint), κ (the total)
+/// and κ_nr (`n_mo²` column-major a coordinate each), on gpu0. Per
+/// coordinate six gemms and a strided-batched one, then three Gram
+/// matrices, each down through the host end. `scratch` and the host end
+/// hold [`rotation_scratch`]'s.
 ///
 /// # Errors
 /// `InvalidConfig` for a scratch or a host end under [`rotation_scratch`]'s
@@ -260,9 +282,8 @@ fn coordinate_stacks(
 )]
 #[debug_requires(
     eq!(stacks.0.len() % h_mo.len(), 0)
-        && eq!(stacks.1.len() * h_mo.len(), stacks.0.len() * b_mo.len())
-        && eq!(stacks.2.len(), stacks.0.len())
-        && eq!(stacks.3.len(), stacks.0.len()),
+        && eq!(stacks.1.len(), stacks.0.len())
+        && eq!(stacks.2.len(), stacks.0.len()),
     "the stacks are whole coordinates"
 )]
 #[track_caller]
@@ -271,7 +292,7 @@ pub fn rotation_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     f: &Functional,
     (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
     adjoint: (Part<'_, f64>, Part<'_, f64>),
-    stacks: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    stacks: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<RotationTerms> {
@@ -290,46 +311,34 @@ pub fn rotation_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let e = rotation_extents(m, q, k)?;
     let Extents { bq, m2i, ki, .. } = e;
     let (h_bar, lambda) = adjoint;
-    let (t_h, t_b, kappa, kappa_nr) = stacks;
-    let at = Point {
-        h_mo,
-        b_mo,
-        h_bar,
-        lambda,
-    };
-    let stacks = Stacks {
-        t_h,
-        t_b,
-        kappa,
-        kappa_nr,
-    };
+    let (x_t, kappa, kappa_nr) = stacks;
 
     let (mut x_n, mut rest) = split_at_mut(scratch, m2);
-    let (mut x_t, mut rest) = split_at_mut(&mut rest, k * m2);
     let (mut y, mut rest) = split_at_mut(&mut rest, k * m2);
     let (mut v, mut rest) = split_at_mut(&mut rest, k * m2);
     let (mut t_oo, mut rest) = split_at_mut(&mut rest, k * m2);
     let (mut work, mut rest) = split_at_mut(&mut rest, m2);
     let (mut kl, mut gram_out) = split_at_mut(&mut rest, bq);
 
-    x_of(gpu, &e, &at, &at.h_mo, &at.b_mo, &mut x_n)?;
-    let x_n = part(&x_n, 0, m2);
+    x_of(gpu, &e, &h_bar, &lambda, &h_mo, &b_mo, &mut x_n)?;
+    let at = Point {
+        h_mo,
+        b_mo,
+        h_bar,
+        lambda,
+        x_n: part(&x_n, 0, m2),
+    };
     for i in 0..k {
         let to = Tenants {
-            x_t: &mut x_t,
             y: &mut y,
             v: &mut v,
             work: &mut work,
             kl: &mut kl,
         };
-        coordinate_stacks(gpu, &e, &at, &stacks, &x_n, i, to)?;
+        coordinate_stacks(gpu, &e, &at, &kappa, &kappa_nr, i, to)?;
     }
-    let Stacks {
-        kappa, kappa_nr, ..
-    } = stacks;
-    // X(I^i) = X(t_i) − Y_i, and κ_oo = κ − κ_nr.
+    // κ_oo = κ − κ_nr.
     let flat = Block::whole(&[k * m2]);
-    permute(gpu, -1.0, (&y, &flat), 1.0, (&mut x_t, &flat))?;
     gpu.stream().copy_device(&mut t_oo, &kappa)?;
     permute(gpu, -1.0, (&kappa_nr, &flat), 1.0, (&mut t_oo, &flat))?;
 
@@ -341,7 +350,7 @@ pub fn rotation_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         )?;
         read(gpu, host, &out)
     };
-    let g_tau = gram(&kappa, &part(&x_t, 0, k * m2))?;
+    let g_x = gram(&kappa, &x_t)?;
     let g_kappa = gram(&kappa, &part(&y, 0, k * m2))?;
     let g_oo = gram(&part(&t_oo, 0, k * m2), &part(&v, 0, k * m2))?;
     let sym = |g: &[f64], scale: f64| -> Vec<f64> {
@@ -349,6 +358,8 @@ pub fn rotation_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             .map(|at| scale * (g[at] + g[(at % k) * k + at / k]))
             .collect()
     };
+    // ⟨κ^i, X(I^j)⟩, X(I) = X(t) − Y.
+    let g_tau: Vec<f64> = g_x.iter().zip(&g_kappa).map(|(x, y)| x - y).collect();
     Ok(RotationTerms {
         tau: sym(&g_tau, 1.0),
         kappa: sym(&g_kappa, 0.5),

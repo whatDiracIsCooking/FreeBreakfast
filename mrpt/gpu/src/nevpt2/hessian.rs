@@ -58,7 +58,7 @@ pub use product_terms::{
     ProductTerms, breaking_pairs, sc_product_terms, sc_product_terms_direction,
     sc_product_terms_scratch,
 };
-pub use rotation::{RotationTerms, rotation_scratch, rotation_terms};
+pub use rotation::{RotationTerms, rotation_scratch, rotation_terms, rotation_x};
 pub use w_pass::{WRows, WRun, WSource, w_pass, w_pass_scratch};
 
 /// The coordinates' rows are orthonormal to this (Q Qᵀ = 1), so that

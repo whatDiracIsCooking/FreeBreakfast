@@ -46,7 +46,7 @@ scratch device 0: packed 1.03 GiB, plain sum 1.87 GiB, lower bound 1.03 GiB (nev
   nevpt2_cubic_response     1.03 GiB at offset 0 B
   nevpt2_cubic_skeleton    44.63 MiB at offset 0 B
   nevpt2_eigenvector_response    13.56 MiB at offset 0 B
-  nevpt2_hessian_response   114.41 MiB at offset 0 B
+  nevpt2_hessian_response   114.54 MiB at offset 0 B
   nevpt2_hessian_skeleton    16.52 MiB at offset 0 B
   nevpt2_response          6.78 MiB at offset 0 B
   orthogonalizer          23.00 KiB at offset 136.00 KiB

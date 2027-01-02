@@ -59,7 +59,7 @@ use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
-use fb_core_gpu::device::{DeviceSlice, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::ActiveSpaceInto;
@@ -75,7 +75,7 @@ use fb_mcscf::hessian_response::Columns;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::third_derivative::{self, Rotations, ThirdDerivative};
 use fb_mcscf::{exy, hessian_explicit, sa_terms};
-use fb_mrpt::nevpt2::hessian::{RotationTerms, rotation_scratch, rotation_terms};
+use fb_mrpt::nevpt2::hessian::{RotationTerms, rotation_scratch, rotation_terms, rotation_x};
 use fb_mrpt::nevpt2::hessian_product::{
     product_len, sc_hessian_product, sc_hessian_product_scratch,
 };
@@ -335,7 +335,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         .with_lxy((&mut device, &mut pinned), n_atom);
         let product = sc_hessian_product_scratch(&f, &sizing, A1, BATCH)?;
         let rotation = rotation_scratch(&f, k);
-        let work = device.span(product.0.max(rotation.0));
+        let work = device.span(product.0.max(k * m * m + rotation.0));
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
         common::lock_eri_and_every_gpu(budget);
@@ -542,19 +542,33 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
             // The rotation terms over every coordinate.
             upload(held, &mult.h_bar, &mut bufs.h_bar, &mut bufs.host)?;
             upload(held, &mult.lambda, &mut bufs.lambda, &mut bufs.host)?;
+            let at = (part(&bufs.h_bar, 0, m2), part(&bufs.lambda, 0, qm2));
+            let (mut x_t, mut rest) = split_at_mut(&mut work, k * m2);
+            let tangents = (
+                part(&physical.h_dot, 0, k * m2),
+                part(&physical.b_dot, 0, k * qm2),
+            );
+            rotation_x(
+                held.gpu(0),
+                &f,
+                at.0,
+                at.1,
+                tangents.0,
+                tangents.1,
+                &mut x_t,
+            )?;
             let rotation = rotation_terms(
                 held.gpu(0),
                 &f,
                 (p.h_mo, p.b_mo),
-                (part(&bufs.h_bar, 0, m2), part(&bufs.lambda, 0, qm2)),
+                at,
                 (
-                    part(&physical.h_dot, 0, k * m2),
-                    part(&physical.b_dot, 0, k * qm2),
+                    part(&x_t, 0, k * m2),
                     part(&physical.kappa, 0, k * m2),
                     part(&bufs.kappa_nr, 0, k * m2),
                 ),
                 &mut bufs.host,
-                &mut work,
+                &mut rest,
             )?;
 
             // The Z terms at (Z, z).

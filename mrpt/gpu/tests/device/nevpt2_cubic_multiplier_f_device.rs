@@ -56,7 +56,7 @@ use common::{fd, reference_point};
 use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
-use fb_core_gpu::device::{self, part, part_mut};
+use fb_core_gpu::device::{self, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_integrals::df_eri::EriManager;
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
@@ -68,7 +68,7 @@ use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
 use fb_mcscf::adjoint_xy::{self, Skeleton};
 use fb_mcscf::gradient::MoAdjoint;
 use fb_mcscf::orbital_pairs::Pairs;
-use fb_mrpt::nevpt2::hessian::{RotationTerms, rotation_scratch, rotation_terms};
+use fb_mrpt::nevpt2::hessian::{RotationTerms, rotation_scratch, rotation_terms, rotation_x};
 use fb_mrpt::nevpt2::hessian_product::{
     pc_hessian_product, pc_hessian_product_pool, pc_hessian_product_scratch, product_len,
     sc_hessian_product, sc_hessian_product_scratch,
@@ -215,7 +215,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         };
         let phi = zc::adjoint_scratch(&f, 1, &sizing);
         let rotation = rotation_scratch(&f, K);
-        let scratch = device.span(product.0.max(phi.0).max(rotation.0));
+        let scratch = device.span(product.0.max(phi.0).max(K * m2 + rotation.0));
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
         common::lock_eri_and_every_gpu(budget);
@@ -403,19 +403,22 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                 (&mut *host, &mut bufs.work),
                 &mut scratch,
             )?;
+            let at = (part(&bufs.h_bar, 0, m2), part(&bufs.lambda, 0, qm2));
+            let (mut x_t, mut rest) = split_at_mut(&mut scratch, K * m2);
+            let tangents = (part(h_dot, 0, K * m2), part(b_dot, 0, K * qm2));
+            rotation_x(gpu, &f, at.0, at.1, tangents.0, tangents.1, &mut x_t)?;
             seen.rotation = Some(rotation_terms(
                 gpu,
                 &f,
                 integrals,
-                (part(&bufs.h_bar, 0, m2), part(&bufs.lambda, 0, qm2)),
+                at,
                 (
-                    part(h_dot, 0, K * m2),
-                    part(b_dot, 0, K * qm2),
+                    part(&x_t, 0, K * m2),
                     part(kappa, 0, K * m2),
                     part(kappa_nr, 0, K * m2),
                 ),
                 &mut *host,
-                &mut scratch,
+                &mut rest,
             )?);
             let adjoint = (
                 download(held, host, &bufs.h_bar, m2)?,

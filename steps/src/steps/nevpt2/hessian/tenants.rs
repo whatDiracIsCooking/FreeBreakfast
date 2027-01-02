@@ -116,8 +116,9 @@ pub(super) struct Tenants {
     pub(super) q_t: Span<f64>,
     /// The operator's columns Λ and their Y, every coordinate's.
     pub(super) columns: [Span<f64>; 2],
-    /// Z in the operator's layout, z^c, h̄ and Λ.
-    pub(super) multipliers: [Span<f64>; 4],
+    /// Z in the operator's layout, z^c, h̄, Λ and the coordinates' X(t)
+    /// at (h̄, Λ).
+    pub(super) multipliers: [Span<f64>; 5],
     /// PC's product's own ([`PcTenants`]); a QD state's product's every
     /// direction and their pairing there too.
     pub(super) pc_tenants: PcTenants,

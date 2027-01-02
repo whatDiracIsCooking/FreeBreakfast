@@ -81,6 +81,8 @@ pub(super) struct PairTenants<'s, 'l, 'h, 'b> {
     pub(super) zc: &'s mut DeviceScratch<'l, f64>,
     pub(super) h_bar: &'s mut DeviceScratch<'l, f64>,
     pub(super) lambda: &'s mut DeviceScratch<'l, f64>,
+    /// The coordinates' X(t) at the pair's adjoint.
+    pub(super) x_t: &'s mut DeviceScratch<'l, f64>,
     /// The copies' host end.
     pub(super) io: &'s mut Option<PinnedScratch<'h, f64>>,
     /// B's host end.
@@ -192,6 +194,7 @@ fn one<'h, D: DeviceSliceMut<f64>>(
         stacks: rotating,
         h_bar: &mut *tenants.h_bar,
         lambda: &mut *tenants.lambda,
+        x_t: &mut *tenants.x_t,
         io: &mut *tenants.io,
         b_end: &mut *tenants.b_end,
         end: run.end,

@@ -147,6 +147,7 @@ fn operator_rows(t: &Tenants) -> impl Iterator<Item = Row> + '_ {
         "multipliers[1] z^c",
         "multipliers[2] h̄",
         "multipliers[3] Λ",
+        "multipliers[4] X(t)",
     ];
     (both(t, "walk", Composite::Walk).into_iter())
         .chain(both(t, "op", Composite::Op))

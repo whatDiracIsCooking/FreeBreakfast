@@ -88,12 +88,12 @@ use fb_core::primitives::max_abs;
 use fb_core::stencil::FIRST_5;
 use fb_core::testing::{Seeded, max_abs_diff};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
-use fb_core_gpu::device::{DeviceSlice, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_mrpt::nevpt2::adjoint::sc_adjoint;
 use fb_mrpt::nevpt2::hessian::{
-    Coordinates, MIX_STEP, accumulate, mixing_step, rotation_scratch, rotation_terms,
+    Coordinates, MIX_STEP, accumulate, mixing_step, rotation_scratch, rotation_terms, rotation_x,
     sc_product_terms, sc_product_terms_scratch,
 };
 use fb_mrpt::nevpt2::hessian_product::{
@@ -1543,7 +1543,7 @@ impl Step<Run<AssemblyOutput, Write>> for Assembly {
         let spans = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
         let (terms, terms_host, work) = sc_product_terms_scratch(&f, &spans, ASSEMBLY_K, BATCH)?;
         let (rotation, rotation_host) = rotation_scratch(&f, ASSEMBLY_K);
-        let scratch = device.span(terms.max(rotation));
+        let scratch = device.span(terms.max(ASSEMBLY_K * m2 + rotation));
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
         common::lock_eri_and_every_gpu(budget);
@@ -1709,15 +1709,12 @@ impl Step<Run<AssemblyOutput, Write>> for Assembly {
             )?;
             got.hvp = terms.hvp;
             got.pairs = terms.pairs;
-            let rotation = rotation_terms(
-                gpu,
-                &f,
-                (part(&bufs.h_mo, 0, m2), part(&bufs.b_mo, 0, qm2)),
-                (part(&bufs.h_bar, 0, m2), part(&bufs.lambda, 0, qm2)),
-                (stack(0), stack(1), stack(3), stack(4)),
-                &mut bufs.host,
-                &mut scratch,
-            )?;
+            let mo = (part(&bufs.h_mo, 0, m2), part(&bufs.b_mo, 0, qm2));
+            let adjoint = (part(&bufs.h_bar, 0, m2), part(&bufs.lambda, 0, qm2));
+            let (mut x_t, mut rest) = split_at_mut(&mut scratch, k * m2);
+            rotation_x(gpu, &f, adjoint.0, adjoint.1, stack(0), stack(1), &mut x_t)?;
+            let stacks = (part(&x_t, 0, k * m2), stack(3), stack(4));
+            let rotation = rotation_terms(gpu, &f, mo, adjoint, stacks, &mut bufs.host, &mut rest)?;
             (got.tau, got.kappa, got.kappa_oo) = (rotation.tau, rotation.kappa, rotation.kappa_oo);
             Ok(())
         })
