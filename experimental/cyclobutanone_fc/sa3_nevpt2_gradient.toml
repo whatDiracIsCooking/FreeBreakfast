@@ -1,0 +1,28 @@
+# sa3_nevpt2.toml with S2's gradient, run for one line of its output: the
+# smallest denominator of the PC walk, over all three states.
+input = "start_sa3"
+output = "runs/sa3_nevpt2_gradient"
+
+[molecule]
+xyz = "cyclobutanone.xyz"
+
+[basis]
+name = "aug-cc-pvdz"
+
+[eri]
+aux_basis = "aug-cc-pvdz-jkfit"
+
+[casscf]               # sa3.toml's
+ncas = 8
+nelecas = 8
+nroots = 3
+start = "input"
+conv_tol_grad = 1e-8
+
+[nevpt2]
+contraction = "pc"
+quasi_degenerate = true
+frozen_core = true     # the chemical core, O 1s and the four C 1s
+
+[gradient]
+root = 2               # S2, H_eff's eigenvalues ascending from 0

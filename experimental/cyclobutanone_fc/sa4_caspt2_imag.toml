@@ -1,0 +1,27 @@
+# XMS-CASPT2(8,8)/aug-cc-pVDZ of cyclobutanone over the four singlets of
+# sa4.toml, its CASSCF converged again from the same start, imaginary
+# shift 0.2.
+input = "start_sa4"
+output = "runs/sa4_caspt2_imag"
+
+[molecule]
+xyz = "cyclobutanone.xyz"
+
+[basis]
+name = "aug-cc-pvdz"
+
+[eri]
+aux_basis = "aug-cc-pvdz-jkfit"
+
+[casscf]               # sa4.toml's
+ncas = 8
+nelecas = 8
+nroots = 4
+start = "input"
+conv_tol_grad = 1e-8
+
+[caspt2]
+multistate = "xms"
+ipea = 0.0
+imaginary_shift = 0.2  # hartree
+frozen_core = true     # the chemical core, as the NEVPT2 runs'

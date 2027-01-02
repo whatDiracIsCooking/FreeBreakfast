@@ -1,0 +1,26 @@
+# QD-PC-NEVPT2(8,8)/aug-cc-pVDZ of cyclobutanone over the three singlets of
+# sa3.toml, its CASSCF converged again from the same start.
+# sa3_nevpt2.toml for the second card: the output alone differs.
+input = "start_sa3"
+output = "runs/sa3_nevpt2_hip"
+
+[molecule]
+xyz = "cyclobutanone.xyz"
+
+[basis]
+name = "aug-cc-pvdz"
+
+[eri]
+aux_basis = "aug-cc-pvdz-jkfit"
+
+[casscf]               # sa3.toml's
+ncas = 8
+nelecas = 8
+nroots = 3
+start = "input"
+conv_tol_grad = 1e-8
+
+[nevpt2]
+contraction = "pc"
+quasi_degenerate = true
+frozen_core = true     # the chemical core, O 1s and the four C 1s
