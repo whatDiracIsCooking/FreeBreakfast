@@ -14,8 +14,8 @@ every b pairs, or none to a few when the pairs' columns ride in the product's
 own walks. At L-RSB the 987 GiB stack goes.
 
 **At `pc_floor`'s default, 1e-10, a QD state's part moves by up to 7.5e-10
-between two plans**, this prototype's or today's function's alike. Each plan
-builds B again, and one barely kept mode amplifies the rounding. On one B the
+between two plans.** Each plan builds B again, and one barely kept mode of the
+product, which both ways call, amplifies the rounding. On one B the
 two ways agree to 3.8e-16 there ("The default floor at a QD state").
 
 ## The algorithm
@@ -141,8 +141,8 @@ metric's largest eigenvalue, are root 1's: Srs 6.39e-8, Sir 8.55e-8 and Sijr
 
 - **On one B, 1e-12.** In one plan the copy at one pair a walk differs from
   today's by 3.8e-16, and today's from itself by 9.6e-17.
-- **Across two plans, not 1e-10.** The largest difference seen is 7.5e-10. A
-  port's test should compare on one B, or take a floor above the mode, as
+- **Across two plans, not 1e-10.** The largest difference seen is 7.5e-10,
+  the copy against today's; today's own one repeat gave 2.3e-11. A port's test should compare on one B, or take a floor above the mode, as
   the 3e-7 case does.
 
 ## At L-RSB, on paper
