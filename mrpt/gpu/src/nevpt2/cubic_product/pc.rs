@@ -47,7 +47,7 @@ use crate::nevpt2::hessian_product::{
 use crate::nevpt2::pc_adjoint::{
     Held, HeldPool, Pooled, class_couplings_walk_pooled, matrices_len,
 };
-use crate::nevpt2::pc_hvp::{Rotation, class_energy_hvp_at};
+use crate::nevpt2::pc_hvp::{Rotation, class_energy_hvp_at, host_end};
 use crate::nevpt2::pc_lift::{Lift, kept_refusal};
 use crate::nevpt2::sc::{ClassEnergies, ClassEnergy};
 use crate::nevpt2::sc_second::{class_energy_second, second_scratch};
@@ -112,8 +112,16 @@ pub fn pc_cubic_product_scratch(
     let n_det = sigma.dim(fb_ci::sigma::Layout::Full);
     let walks = pc_walks(&f.counts, n_det, batch, lwork)?;
     let second = second_scratch(Class::Sijrs, &f.counts, batch)?;
-    let (device, pinned, work) = line_scratch(f, sigma, walks.0, walks.1, second.0, second.1)?;
-    Ok((store_len(&f.counts, 1) + device, pinned, work))
+    let stage = |device, host| line_scratch(f, sigma, device, host, second.0, second.1);
+    let (device, pinned, work) = stage(walks.0, walks.1)?;
+    let end = host_end(
+        &f.counts,
+        batch,
+        device,
+        |walks| Ok(stage(walks, 0)?.0),
+        |batch| pc_walks(&f.counts, n_det, batch, lwork),
+    )?;
+    Ok((store_len(&f.counts, 1) + device, pinned.max(end), work))
 }
 
 /// Returns the slabs, in doubles, of the [`HeldPool`] [`pc_cubic_product`]

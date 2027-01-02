@@ -18,6 +18,9 @@
 //!   a 2 MiB `Vec` in the same watch is seen, so the record is installed
 //!   and the pass is not vacuous.
 //!
+//! The same point holds the multipliers' tangent to its tile:
+//! `the_multipliers_tangent_is_one_at_any_tile`.
+//!
 //! **Backend independence.** The count is the host's, which no card's
 //! arithmetic moves; the point and the direction are built on the host
 //! from the golden arrays and a fixed seed.
@@ -33,14 +36,19 @@
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use fb_core::testing::Seeded;
+use fb_core::primitives::max_abs;
+use fb_core::testing::{Seeded, max_abs_diff};
 use fb_core_gpu::budget::{AllocationRecord, Budget, DeviceBuf, RECORD_THRESHOLD};
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut, split_at_mut, syevd_lwork};
-use fb_core_gpu::testing::upload;
+use fb_core_gpu::testing::{download, upload};
 use fb_io::npy::read_npy;
 
-use super::{Pair, Rotation, class_couplings_hvp_at, each_tuple, hvp_scratch, pair_closed};
-use crate::class::{Batch, Class};
+use super::multipliers::{Solved, multipliers_tangent};
+use super::{
+    Pair, Rotation, class_couplings_hvp_at, each_tuple, host_end, hvp_scratch, pair_closed,
+    rows_len,
+};
+use crate::class::{Batch, Class, sizes};
 use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{Counts, MoBlocks};
 use crate::nevpt2::pc_adjoint::{Held, class_energy_walk, matrices_len};
@@ -329,6 +337,141 @@ fn the_product_makes_no_allocation_past_the_record_at_n_act_8() {
              {RECORD_THRESHOLD}"
         );
     }
+}
+
+/// The tangent at a tile of one tuple and at one of every tuple, of the
+/// larger's largest element: the two differ by the order its sums over at
+/// most 867 tuples of two shares take, `2 · 1734 · 2.2e-16`.
+const TILED: f64 = 1e-12;
+
+/// The multipliers' tangent of each pairing's class (Srsi's exchange row,
+/// Sijr's partner, Sir's none) along seeded ẏ, Δ̇, Ṡ′ and K̇′ is one in
+/// tiles of a tuple's `m` doubles and in one tile of every tuple's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_multipliers_tangent_is_one_at_any_tile() {
+    fb_core_gpu::check_library().unwrap();
+    fb_recipes::check_library().unwrap();
+    let ledger = fb_core_gpu::testing::ledger(&[0]).unwrap();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let stream = gpu.stream();
+    let (c, fields, b) = load();
+    let card = OnCard::new(&budget, stream, (&fields, &b));
+    let inputs = card.inputs();
+    let n_mo = c.core + c.act + c.virt;
+    let shape = (&card.lens[..], [c.core, c.virt], n_mo * n_mo * c.aux);
+    for class in [Class::Srsi, Class::Sijr, Class::Sir] {
+        let d = sizes(class, &c).0;
+        let lw = syevd_lwork(1..=d, |k| gpu.syevd_lwork(k)).unwrap();
+        let (dev, pinned) = hvp_scratch(class, &c, Batch::Budget, lw).unwrap();
+        let mut work = budget.device::<f64>(0, dev);
+        let mut host = Some(budget.pinned::<f64>(0, pinned));
+        let mut info = budget.device::<i32>(0, 1);
+        let mut host_info = Some(budget.pinned::<i32>(0, 1));
+        let (_, held): (_, Held) = with_bars(&budget, stream, shape, |bars, lambda| {
+            class_energy_walk(
+                &gpu,
+                class,
+                &c,
+                &card.blocks,
+                &inputs,
+                (Batch::Budget, FLOOR),
+                None,
+                bars,
+                (lambda, 0),
+                (None, true),
+                (&mut host, &mut host_info),
+                &mut work,
+                &mut info,
+            )
+            .unwrap()
+        });
+        let m = held.lambda.len();
+        let rows = rows_len(class, &c, 0, m);
+        let symmetric = |seed: u64| {
+            let x = unit(seed, m * m);
+            let y: Vec<f64> = (0..m * m).map(|k| x[k] + x[(k % m) * m + k / m]).collect();
+            upload(&budget, 0, stream, &y).unwrap()
+        };
+        let (s_dot, k_dot) = (symmetric(SEED + 1), symmetric(SEED + 2));
+        let count = held.delta.len();
+        let tangent = |tile: usize| {
+            let solved = Solved {
+                class,
+                counts: &c,
+                base: &held,
+                s_dot: part(&s_dot, 0, m * m),
+                k_dot: part(&k_dot, 0, m * m),
+                weight: 1.0,
+                bras: &[],
+                tile,
+            };
+            let mut dots = unit(SEED + 3, rows);
+            let mut out = [0, 1].map(|_| budget.device::<f64>(0, m * m));
+            let [m_dot, m_delta_dot] = &mut out;
+            let mut tiles = budget.device::<f64>(0, 7 * tile);
+            let mut end = Some(budget.pinned::<f64>(0, 2 * tile));
+            let (core, virt) = multipliers_tangent(
+                &gpu,
+                &solved,
+                &mut dots,
+                m_dot,
+                m_delta_dot,
+                &mut tiles,
+                &mut end,
+            )
+            .unwrap();
+            let [m_dot, m_delta_dot] = out.map(|x| download(&budget, 0, stream, &x).unwrap());
+            [dots, m_dot, m_delta_dot, core, virt]
+        };
+        let (narrow, wide) = (tangent(m), tangent(count * m));
+        for (what, (a, b)) in ["ġ", "Ṁ", "Ṁ_Δ", "ē_core", "ē_virt"]
+            .iter()
+            .zip(narrow.iter().zip(&wide))
+        {
+            let (off, scale) = (max_abs_diff(a, b), max_abs(b));
+            println!("{class:?}'s {what}: {off:.1e} of {scale:.1e} over {count} tuples");
+            assert!(
+                off <= TILED * scale,
+                "{class:?}'s {what} moves by {off:e} of {scale:e} with the tile"
+            );
+        }
+    }
+}
+
+/// The host end is the widest batch's that the device doubles and its cap
+/// hold, a batch of one row's where that is past the cap, over a walk of
+/// `w` rows taking `100 + 10 w` doubles on the device and `p w` pinned
+/// in a stage that holds 50 beside it.
+#[test]
+fn the_host_end_is_the_widest_batch_the_device_and_the_cap_hold() {
+    let end = |work: usize, p: usize| {
+        host_end(
+            &SMALL,
+            Batch::Budget,
+            work,
+            |walks| Ok(50 + walks),
+            |batch| {
+                let Batch::Width(w) = batch else {
+                    unreachable!("every batch asked for is of a width")
+                };
+                Ok((100 + 10 * w, p * w))
+            },
+        )
+        .unwrap()
+    };
+    // Every one of the four virtuals, then the two the device holds, then
+    // the one.
+    assert_eq!(end(1000, 7), 4 * 7);
+    assert_eq!(end(50 + 100 + 29, 7), 2 * 7);
+    assert_eq!(end(50 + 100 + 10, 7), 7);
+    // 64 MiB is 8 Mi doubles.
+    assert_eq!(end(1000, 4 << 20), 8 << 20);
+    assert_eq!(end(1000, 3 << 20), 6 << 20);
+    // A row past the cap keeps its own.
+    assert_eq!(end(1000, 9 << 20), 9 << 20);
 }
 
 /// The counts the host cases run at: two core, so Sijr has partners

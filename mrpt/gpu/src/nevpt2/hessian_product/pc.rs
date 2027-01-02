@@ -60,7 +60,7 @@ use crate::nevpt2::adjoint::{Built, read};
 use crate::nevpt2::pc_adjoint::{
     Held, HeldPool, Pooled, class_couplings_walk_pooled, matrices_len, transition_matrices_len,
 };
-use crate::nevpt2::pc_hvp::{Rotation, class_energy_hvp_at};
+use crate::nevpt2::pc_hvp::{Rotation, class_energy_hvp_at, host_end};
 use crate::nevpt2::pc_lift::{Lift, class_lift, lift_scratch};
 use crate::nevpt2::qd_hvp::sc_effective_hamiltonian_hvp_pool;
 use crate::nevpt2::sc::{ClassEnergies, ClassEnergy};
@@ -135,7 +135,8 @@ pub(in crate::nevpt2) fn pc_walks(
 
 /// The `(device, pinned)` doubles past [`pc_hessian_product`]'s held
 /// head: the more of the adjoint's tangent's at PC's walks and Φ's
-/// tangent's, `zc` being [`zc::adjoint_scratch`]'s at one root.
+/// tangent's, `zc` being [`zc::adjoint_scratch`]'s at one root; pinned,
+/// under [`Batch::Budget`], [`host_end`]'s at least.
 fn pc_product_work(
     f: &Functional,
     n_det: usize,
@@ -143,8 +144,17 @@ fn pc_product_work(
     zc: (usize, usize, usize),
 ) -> Result<(usize, usize)> {
     let walks = pc_walks(&f.counts, n_det, batch, lwork)?;
-    let (td, tp) = f.adjoint_tangent_scratch(n_det, walks)?;
-    Ok((td.max(phi_held(f, n_det) + zc.0), tp.max(zc.1)))
+    let stage = |walks| f.adjoint_tangent_scratch(n_det, walks);
+    let (td, tp) = stage(walks)?;
+    let (work, pinned) = (td.max(phi_held(f, n_det) + zc.0), tp.max(zc.1));
+    let end = host_end(
+        &f.counts,
+        batch,
+        work,
+        |device| Ok(stage((device, 0))?.0),
+        |batch| pc_walks(&f.counts, n_det, batch, lwork),
+    )?;
+    Ok((work, pinned.max(end)))
 }
 
 /// Returns the `(device, pinned, host work)` doubles of scratch

@@ -81,7 +81,8 @@ pub(super) fn pair_closed(
 /// terms" and "PC-QD").
 ///
 /// The base walk's reads `base`, the device's `Ṡ′` and `K̇′` (`m × m`),
-/// the ket's weight and each bra's, and the doubles of a tile, `tile ≥ m`.
+/// the ket's weight and each bra's, and the doubles of a tile, `tile ≥ m`
+/// and two of them within the host end.
 pub(super) struct Solved<'a, B> {
     pub(super) class: Class,
     pub(super) counts: &'a Counts,
@@ -110,12 +111,11 @@ struct Pass<'a, B> {
     run: usize,
 }
 
-/// What the pass sums: Ṁ and Ṁ_Δ on the device, a run's R's tangent and
-/// the orbital energies' bars on the host.
+/// What the pass sums: Ṁ and Ṁ_Δ on the device, the orbital energies'
+/// bars on the host.
 struct Sums<'a, M, D> {
     m: &'a mut M,
     m_delta: &'a mut D,
-    r_dot: Vec<f64>,
     core_bar: Vec<f64>,
     virt_bar: Vec<f64>,
 }
@@ -130,7 +130,7 @@ struct Sums<'a, M, D> {
 /// bars, which the one fixed walk that takes it holds.
 #[expect(
     clippy::disallowed_macros,
-    reason = "the orbital energies' bars and a run's R, n_core, n_virt and a tile long"
+    reason = "the orbital energies' bars, n_core and n_virt long"
 )]
 #[track_caller]
 pub(super) fn multipliers_tangent<B: HeldField, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
@@ -153,7 +153,6 @@ pub(super) fn multipliers_tangent<B: HeldField, H: HostSliceMut<f64> + DerefMut<
     // A run of tuples, `run · m` doubles a tile.
     let run = (of.tile / m).max(1);
     let (core_bar, virt_bar) = (vec![0.0; c.core], vec![0.0; c.virt]);
-    let r_dot = vec![0.0; run];
     let on = gpu.stream();
     on.zero(m_out)?;
     on.zero(m_delta_out)?;
@@ -170,7 +169,6 @@ pub(super) fn multipliers_tangent<B: HeldField, H: HostSliceMut<f64> + DerefMut<
     let mut sums = Sums {
         m: m_out,
         m_delta: m_delta_out,
-        r_dot,
         core_bar,
         virt_bar,
     };
@@ -390,13 +388,10 @@ impl<B: HeldField> Pass<'_, B> {
         let (class, c, m) = (self.of.class, self.of.counts, self.m);
         let t0 = ts.start;
         let Sums {
-            r_dot,
-            core_bar,
-            virt_bar,
-            ..
+            core_bar, virt_bar, ..
         } = sums;
         with_read(self.gpu, host, z, |x| {
-            each_tuple(class, c, ts.clone(), |t, pair, _, _| {
+            each_tuple(class, c, ts, |t, pair, virt, core| {
                 let mut rd = 0.0;
                 for k in 0..m {
                     let (wk, wk_dot, _) = of.w_of(t, pair, k);
@@ -406,17 +401,13 @@ impl<B: HeldField> Pass<'_, B> {
                 rd += (0..m)
                     .map(|k| of.a_of(t * m + k).0 * x[(t - t0) * m + k])
                     .sum::<f64>();
-                r_dot[t - t0] = rd;
+                for &v in virt {
+                    virt_bar[v] += rd;
+                }
+                for &i in core {
+                    core_bar[i] -= rd;
+                }
             });
-        })?;
-        each_tuple(class, c, ts, |t, _, virt, core| {
-            for &v in virt {
-                virt_bar[v] += r_dot[t - t0];
-            }
-            for &i in core {
-                core_bar[i] -= r_dot[t - t0];
-            }
-        });
-        Ok(())
+        })
     }
 }

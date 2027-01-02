@@ -20,7 +20,11 @@
 //! The same two checks of `qd_pc_hessian_product` on `common::water`'s SA2
 //! point at W = (0.64, 0.48; 0.48, 0.36), every pair at
 //! `common::water::SA_PC_FLOOR`, each direction's ċ_r a unit singlet
-//! orthogonal to every root, ṗ and Φ^SA beside the scalars.
+//! orthogonal to every root, ṗ and Φ^SA beside the scalars. Its three
+//! chunks run under `Batch::Budget` over the host end of a batch of one
+//! row, `Batch::Width(1)`'s, and its one chunk over the whole classes', so
+//! the chunks' check holds the walks' batches and the multipliers' tiles
+//! too.
 //!
 //! Both bars are rounding's: the two calls' base walks differ by the
 //! builders' atomics times a solve's 1 / kept, at most 1e5 at the floors.
@@ -41,6 +45,7 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Spa
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_core_gpu::testing::{download_at, upload_at};
+use fb_mrpt::class::Batch;
 use fb_mrpt::nevpt2::hessian_product::{
     pc_hessian_product, pc_hessian_product_pool, pc_hessian_product_scratch, product_len,
     qd_pc_hessian_product, qd_pc_hessian_product_scratch,
@@ -433,6 +438,8 @@ const W: [f64; 4] = [0.64, 0.48, 0.48, 0.36];
 struct QdOutput {
     sa: Sa,
     scratch: Option<(Span<f64>, Span<f64>)>,
+    /// The host end of a batch of one row, the chunks'.
+    narrow: Option<PinnedBuf<f64>>,
     bufs: Bufs,
     got: Got,
 }
@@ -469,6 +476,8 @@ impl Step<Run<QdOutput, ()>> for QdProbe {
         let (one, _, _) = qd_pc_hessian_product_scratch(&f, &spans, n, 1, (BATCH, s.lwork))?;
         let (every, host, work) =
             qd_pc_hessian_product_scratch(&f, &spans, n, K, (BATCH, s.lwork))?;
+        let (_, row, _) =
+            qd_pc_hessian_product_scratch(&f, &spans, n, K, (Batch::Width(1), s.lwork))?;
         let scratch = (device.span(one), device.span(every));
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
@@ -478,6 +487,7 @@ impl Step<Run<QdOutput, ()>> for QdProbe {
         Ok(QdOutput {
             sa,
             scratch: Some(scratch),
+            narrow: Some(budget.pinned(0, row)),
             bufs: Bufs {
                 h_mo: dev(m2),
                 b_mo: dev(qm2),
@@ -514,7 +524,7 @@ impl Step<Run<QdOutput, ()>> for QdProbe {
         let (m, q, dim, n) = (f.n_mo(), f.counts.aux, s.dim(), SA2.len());
         let (m2, qm2, ny) = (m * m, q * m * m, n * dim);
         let (one, every) = out.scratch.take().expect("laid out once");
-        let mut scratch = [lease.device(0, one), lease.device(0, every)];
+        let (mut one, mut every) = (lease.device(0, one), lease.device(0, every));
         let (bufs, got) = (&mut out.bufs, &mut out.got);
         out.sa.run(s, manager, held, lease, |held, p| {
             let roots = download(held, &p.roots, ny, &mut bufs.host)?;
@@ -553,7 +563,15 @@ impl Step<Run<QdOutput, ()>> for QdProbe {
 
             let len = K * product_len(&f, ny);
             let none = part(&bufs.h_dot, 0, 0);
-            for (scratch, into) in scratch.iter_mut().zip([&mut got.chunked, &mut got.whole]) {
+            for (scratch, narrow, into) in [
+                (&mut one, true, &mut got.chunked),
+                (&mut every, false, &mut got.whole),
+            ] {
+                let (batch, end) = if narrow {
+                    (Batch::Budget, &mut out.narrow)
+                } else {
+                    (BATCH, &mut bufs.host)
+                };
                 let result = qd_pc_hessian_product(
                     held.gpu(0),
                     &f,
@@ -561,7 +579,7 @@ impl Step<Run<QdOutput, ()>> for QdProbe {
                     (&mut *p.spare, p.sets),
                     (&SA2, part(&bufs.vector, 0, ny)),
                     (&W, part(&bufs.z, 0, m2)),
-                    (BATCH, SA_PC_FLOOR, s.lwork),
+                    (batch, SA_PC_FLOOR, s.lwork),
                     (
                         part(&bufs.h_dot, 0, K * m2),
                         part(&bufs.b_dot, 0, K * qm2),
@@ -570,12 +588,7 @@ impl Step<Run<QdOutput, ()>> for QdProbe {
                     ),
                     (none, none, none),
                     &mut part_mut(&mut bufs.product, 0, len),
-                    (
-                        &mut bufs.host,
-                        &mut bufs.host_info,
-                        &mut bufs.work,
-                        &bufs.pool,
-                    ),
+                    (end, &mut bufs.host_info, &mut bufs.work, &bufs.pool),
                     scratch,
                     &mut bufs.info,
                 )?;

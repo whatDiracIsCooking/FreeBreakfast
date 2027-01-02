@@ -51,6 +51,7 @@ use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::Counts;
 use crate::nevpt2::adjoint::{put, read};
 use crate::nevpt2::pc_adjoint::{Held, HeldPool, Pooled, uniform_adjoint_scratch, uniform_walk};
+use crate::nevpt2::pc_hvp::host_end;
 use crate::nevpt2::pc_lift::Lift;
 #[cfg(doc)]
 use crate::nevpt2::qd_adjoint::qd_adjoint;
@@ -86,7 +87,8 @@ const QD_PC_UNIFORM_WHO: &str = "nevpt2::qd_pc_uniform_hessian_product";
 /// The `(device, pinned)` doubles past the uniform PC-QD product's held
 /// head: the more of [`qd_uniform_adjoint_tangent_scratch`]'s at the
 /// uniform walk backwards', its second order's and the lifts', and Φ^SA's
-/// tangent's, `zc` being [`zc::adjoint_scratch`]'s at the roots.
+/// tangent's, `zc` being [`zc::adjoint_scratch`]'s at the roots; pinned,
+/// under [`Batch::Budget`], [`host_end`]'s at least.
 fn qd_pc_uniform_product_work(
     f: &Functional,
     roots: usize,
@@ -99,8 +101,17 @@ fn qd_pc_uniform_product_work(
     let (hd, hp) = pc_effective_hamiltonian_uniform_hvp_scratch(c, roots, batch, lwork)?;
     let (ld, lp) = pc_effective_hamiltonian_uniform_lifts_scratch(c, n_det, roots, lwork)?;
     let walks = (ad.max(hd).max(ld), ap.max(hp).max(lp).max(c.act.pow(4)));
-    let (td, tp) = qd_uniform_adjoint_tangent_scratch(f, roots, n_det, walks)?;
-    Ok((td.max(phi_held(f, roots * n_det) + zc.0), tp.max(zc.1)))
+    let stage = |walks| qd_uniform_adjoint_tangent_scratch(f, roots, n_det, walks);
+    let (td, tp) = stage(walks)?;
+    let (work, pinned) = (td.max(phi_held(f, roots * n_det) + zc.0), tp.max(zc.1));
+    let end = host_end(
+        c,
+        batch,
+        work,
+        |device| Ok(stage((device, 0))?.0),
+        |batch| pc_effective_hamiltonian_uniform_hvp_scratch(c, roots, batch, lwork),
+    )?;
+    Ok((work, pinned.max(end)))
 }
 
 /// The uniform QD product's held head that no set takes: the builders'

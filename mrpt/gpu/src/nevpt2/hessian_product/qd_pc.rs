@@ -57,6 +57,7 @@ use crate::nevpt2::pc_adjoint::{
     Held, HeldPool, Pooled, class_couplings_walk_pooled, matrices_len,
     pc_effective_hamiltonian_adjoint_scratch, transition_matrices_len,
 };
+use crate::nevpt2::pc_hvp::host_end;
 use crate::nevpt2::pc_lift::LIFT_OVERLAP;
 #[cfg(doc)]
 use crate::nevpt2::qd_adjoint::qd_adjoint;
@@ -91,7 +92,8 @@ const QD_PC_WHO: &str = "nevpt2::qd_pc_hessian_product";
 /// The `(device, pinned)` doubles past the PC-QD product's held head: the
 /// more of [`qd_adjoint_tangent`]'s at PC's pair walks (the walk
 /// backwards', its second order's and the lifts') and Φ^SA's tangent's,
-/// `zc` being [`zc::adjoint_scratch`]'s at the roots.
+/// `zc` being [`zc::adjoint_scratch`]'s at the roots; pinned, under
+/// [`Batch::Budget`], [`host_end`]'s at least.
 fn qd_pc_product_work(
     f: &Functional,
     roots: usize,
@@ -103,9 +105,17 @@ fn qd_pc_product_work(
     let (ad, ap) = pc_effective_hamiltonian_adjoint_scratch(c, roots, batch, lwork)?;
     let (hd, hp) = pc_effective_hamiltonian_hvp_scratch(c, roots, batch, lwork)?;
     let (ld, lp) = pc_effective_hamiltonian_lifts_scratch(c, n_det, roots, lwork)?;
-    let (td, tp) =
-        qd_adjoint_tangent_scratch(f, roots, n_det, (ad.max(hd).max(ld), ap.max(hp).max(lp)))?;
-    Ok((td.max(phi_held(f, roots * n_det) + zc.0), tp.max(zc.1)))
+    let stage = |walks| qd_adjoint_tangent_scratch(f, roots, n_det, walks);
+    let (td, tp) = stage((ad.max(hd).max(ld), ap.max(hp).max(lp)))?;
+    let (work, pinned) = (td.max(phi_held(f, roots * n_det) + zc.0), tp.max(zc.1));
+    let end = host_end(
+        c,
+        batch,
+        work,
+        |device| Ok(stage((device, 0))?.0),
+        |batch| pc_effective_hamiltonian_hvp_scratch(c, roots, batch, lwork),
+    )?;
+    Ok((work, pinned.max(end)))
 }
 
 /// Returns the `(device, pinned, host work)` doubles of scratch

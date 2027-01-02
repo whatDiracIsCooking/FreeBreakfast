@@ -53,8 +53,10 @@ is not in this PR:
 
 The Hessians differ from today's by 4.4e-10, 3.4e-9 and 5.5e-10 of its
 largest element. The host end's row moves only the batches, so some of this
-is the iterative solvers'. How much of the 3.4e-9 is was not
-settled; a port should check it.
+is the iterative solvers'. The 3.4e-9 is not the tile's: on one
+B the product at both sizes is off today's by 2.9e-12 of its largest
+element (`docs/measured/nevpt2_hessian.md`, "The PC walks' host end and the
+multipliers' tiles").
 
 ## How much is independent of the direction
 

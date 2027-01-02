@@ -12,7 +12,7 @@
 //! kept span's E, Θ, Θ′, U̇ and `Vᵀ K U`, and its `Ẏ`; the multipliers'
 //! tangent's Ṁ = Ȧ Wᵀ + A Ẇᵀ and Ṁ_Δ = (A Δ̇ + Ȧ Δ) Wᵀ + A Δ Ẇᵀ, `Ȧ g =
 //! K̇′ G + Δ Ṡ′ G + Δ̇ g` and `aᵀ Ṡ′ w`, each over a run of tuples a tile
-//! holds. Every fixed walk's held set has its four d²-sized fields there,
+//! of the walks' own scratch holds, which that stage takes between two. Every fixed walk's held set has its four d²-sized fields there,
 //! [`Part`]s ([`super::super::pc_adjoint::HeldField`]): a rung's `c M` and `c M_Δ`
 //! are scaled on the device, not cloned on the host. The host keeps the
 //! rows (below) and the elementwise steps no gemm is, the division by
@@ -38,8 +38,8 @@ use crate::integrals::Counts;
 /// The `d²` slots of the product's d² algebra on the device (the module's
 /// "On the device"): the base walk's U, V, M and M_Δ, the held sets' M and
 /// M_Δ, Ṡ′ and K̇′, the kept span's E, Θ, Θ′, U̇, `Vᵀ K U` and Ū's rows
-/// `Vᵀ Ū`, and seven tiles, which hold Ṡ and K̇, then the multipliers' and
-/// the span bar's operands.
+/// `Vᵀ Ū`, and seven tiles, which hold Ṡ and K̇, then the span bar's
+/// operands.
 const ALGEBRA: usize = 21;
 
 /// The doubles of the product's d² algebra at a class's `d`: [`ALGEBRA`]
