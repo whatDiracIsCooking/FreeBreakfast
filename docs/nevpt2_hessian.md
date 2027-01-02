@@ -801,10 +801,10 @@ which `nevpt2_response`'s walk backwards takes in a Hessian's run (0
 without `[hessian]`), so the Lagrangian, a `[gradient]` beside it among
 its readers, is the floor's. At one root `nevpt2_hessian_response` takes
 the tangents with PC's degenerate-pair rule and no mixing step, then
-`pc_hessian_product` along every coordinate's t_i at the floor, paired
-with the coordinates' stacks by three gemms, Ḣᵀ ḣ̄ + Ḃᵀ Λ̇ + Ċᵀ ẏ, into
-`hvp` (`steps/src/steps/nevpt2/hessian/product.rs`); every other part is
-SC's chain's as it stands. Its report, and `hessian.json`'s, holds
+`pc_hessian_product` along every coordinate's t_i at the floor, a batch
+of them at a time, paired with the coordinates into `hvp`
+(`steps/src/steps/nevpt2/hessian/pc_batches.rs`; "What it holds"); every
+other part is SC's chain's as it stands. Its report, and `hessian.json`'s, holds
 `pc_floor`, each class's `kept` at the point and its `lift_step`, the
 smallest t* over the coordinates in bohr (null where nothing lifts), in
 PySCF's class order. The kept refusal is `nevpt2_response`'s walk
@@ -821,7 +821,8 @@ below.
 
 At a QD state `nevpt2_hessian_response` takes `qd_pc_hessian_product`
 along every coordinate's t_i, at W and the run's floor, paired with the
-stacks as at one root (`steps/src/steps/nevpt2/hessian/pc_qd.rs`).
+coordinates' whole stacks by three gemms, Ḣᵀ ḣ̄ + Ḃᵀ Λ̇ + Ċᵀ ẏ
+(`steps/src/steps/nevpt2/hessian/pc_qd.rs`).
 `HessianTable::floor` is that floor at a QD state too, and
 `nevpt2_response`'s QD walks forward and backwards and its coupling's
 D^PT2, the Lagrangian's and term (ii)'s couplings'
@@ -1127,6 +1128,26 @@ layout and `Nevpt2HessianResponseOutput::directions`, and
 **The same departure as the energy's from [`memory.md`](memory.md),
 "Batched only"**: B in the MO basis and Λ are O(N³) and held whole on
 gpu0; the slabs are never held whole.
+
+**One root's PC product holds no Ḃ stack.** A coordinate's Ḃ is n_aux
+n_mo², the n_mo²-long ones' n_aux times over, so the step keeps T = τ + κ
+beside ḣ, κ and ċ and forms Ḃ_J = W_J + O(B, T_J) a batch J of directions
+at a time (`steps/src/steps/nevpt2/hessian/batches.rs`). The product
+along J leaves Λ̇_J, and its columns of `hvp` are
+
+```
+⟨ḣ_i, ḣ̄_J⟩ + ⟨ċ_i, ẏ_J⟩ + ⟨W_i, Λ̇_J⟩ + ⟨T_i, O*_B(Λ̇_J)⟩
+```
+
+the W term read off one walk of the atoms, which accumulates the next
+batch's W on its way; the tangents' own walk leaves the first's. A
+degenerate pair's Λ̇_P is paired the same way: as many pairs as a batch
+has directions ride in the last batch's walk, any past them in walks of
+their own. The batch is the widest whose Ḃ_J, Λ̇_J and product scratch are
+within `[eri] mem_per_gpu`, one direction the least: the key unset, the
+limit is never under that least; set under it, the step is refused naming
+it. A narrower batch costs walks, not answers. Every other product (SC's,
+a QD state's, a pair's of a coupling) pairs the whole Ḃ stack.
 
 **Rows on the host.** Under PC, a direction forms nothing row-long
 outside the plan: its fixed walks take their ȳ and hand over their y a

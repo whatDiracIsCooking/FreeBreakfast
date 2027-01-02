@@ -27,7 +27,7 @@ mod attribution;
 pub(super) mod calls;
 mod copies;
 mod layout;
-pub(super) use copies::{copy_up, down, keep, up};
+pub(super) use copies::{copy_up, down, down_into, keep, up};
 pub(super) use layout::layout;
 
 /// The one root's weight.
@@ -62,18 +62,20 @@ pub(super) enum Own {
 
 /// PC's product's tenants, empty but the flag's under SC.
 pub(super) struct PcTenants {
-    /// PC's products of every coordinate, `product_len` each, and their
-    /// pairing with the stacks, `k²`.
+    /// PC's products of every coordinate, `product_len` each, none where
+    /// they are a batch's ([`Tenants::batch`]), and their pairing with the
+    /// stacks, `k²`, a batch's width of columns past it there.
     pub(super) products: [Span<f64>; 2],
     /// The PC solver's flag, on gpu0 and its host end.
     pub(super) info: Span<i32>,
     pub(super) h_info: Span<i32>,
-    /// The pairing on the host, `k²`.
+    /// A QD state's pairing on the host, `k²`.
     pub(super) h_hvp: Span<f64>,
     /// The degenerate pairs' readings ([`degenerate_scratch`]'s device
-    /// doubles).
+    /// doubles, one root's [`degenerate_readings_scratch`]'s at no pair).
     ///
     /// [`degenerate_scratch`]: fb_mrpt::nevpt2::hessian::degenerate_scratch
+    /// [`degenerate_readings_scratch`]: fb_mrpt::nevpt2::hessian::degenerate_readings_scratch
     pub(super) degenerate: Span<f64>,
 }
 
@@ -105,13 +107,19 @@ pub(super) struct Tenants {
     /// A run's h^x, τ^x and W^x.
     pub(super) run: [Span<f64>; 3],
     /// Every coordinate's ḣ, Ḃ, κ, κ_nr and ċ, then λ_o, in the
-    /// coordinates; then the Cartesian CP columns λ_c and λ_o.
+    /// coordinates; then the Cartesian CP columns λ_c and λ_o. No Ḃ where
+    /// the product forms it a batch at a time.
     pub(super) stacks: [Span<f64>; 8],
     /// A run's Cartesian ḣ, Ḃ and κ, and of a QD state every root's ċ,
-    /// before [`accumulate`] takes them into the coordinates.
+    /// before [`accumulate`] takes them into the coordinates; no Ḃ where
+    /// there is no stack of it, `run`'s W^x its place.
     ///
     /// [`accumulate`]: fb_mrpt::nevpt2::hessian::accumulate
     pub(super) chunk: [Span<f64>; 4],
+    /// Where the product goes by [`batches`](super::batches::batches), a
+    /// batch's Ḃ and products ([`slab_len`](super::batches::slab_len) a
+    /// direction) and every coordinate's T = τ + κ; empty otherwise.
+    pub(super) batch: [Span<f64>; 2],
     /// Q's rows on gpu0, Qᵀ column-major.
     pub(super) q_t: Span<f64>,
     /// The operator's columns Λ and their Y, every coordinate's.

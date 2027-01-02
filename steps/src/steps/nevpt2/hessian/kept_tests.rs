@@ -19,8 +19,13 @@
 //!   `[hessian] coordinates`, where no coordinate takes a partner (the Cs
 //!   rule), PC at the Cartesians.
 //! - **Without the request** the Output keeps nothing.
+//! - **The equality of widths** of the one-root PC product's batches: at
+//!   one direction a batch, in three batches and in one, on one B in one
+//!   plan ([`widths`]), each part is the one batch's within 1e-10 of its
+//!   largest element, and C3v ammonia's degenerate pairs' within 1e-12 of
+//!   theirs, one pair a walk against both in the last batch's.
 //!
-//! Slow (`docs/testing.md`, "Slow cases"): three chains through the
+//! Slow (`docs/testing.md`, "Slow cases"): five chains through the
 //! Hessian's response.
 
 #![cfg(test)]
@@ -33,8 +38,9 @@ use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
 use fb_core::primitives::max_abs;
+use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::Backing;
-use fb_core_gpu::flow::{Dag, Executor, Plan};
+use fb_core_gpu::flow::{Dag, Executor, Plan, Step};
 
 use super::request::Nevpt2HessianRequest;
 use super::response::Nevpt2HessianResponseStep;
@@ -53,13 +59,19 @@ const CASE: &str = "h2o_skew_ccpvdz";
 /// The run directory's writer's config and geometry.
 const TOML: &str = include_str!("../../../../tests/data/runs/h2o_skew_ccpvdz.toml");
 const XYZ: &str = include_str!("../../../../tests/data/runs/h2o_skew_ccpvdz.xyz");
-/// The identity's bar, of the part's largest element.
+/// The identity's bar and the widths', of the part's largest element.
 const SAME: f64 = 1e-10;
+/// The degenerate pairs' bar over the widths, of their part's largest
+/// element.
+const PAIRS_SAME: f64 = 1e-12;
 
 mod probe;
+mod tenants;
+mod widths;
 
 use probe::Probe;
 pub(crate) use probe::ProbeOutput;
+use widths::Widths;
 
 /// `tests/data/runs`.
 fn runs() -> PathBuf {
@@ -127,8 +139,8 @@ fn config(contraction: &str, rows: Option<Vec<Vec<f64>>>) -> Config {
 }
 
 /// The chain through `nevpt2_hessian_response` and the probe, by hand,
-/// with the cubic's request where `kept`: its output and the probe's.
-fn ran(config: Config, kept: bool) -> Plan<MainBus> {
+/// with the cubic's request where `kept`: its output and the `probe`'s.
+fn ran<P: Step<MainBus>>(config: Config, kept: bool, probe: P) -> Plan<MainBus> {
     let executor = Executor::new(config.resources.host_task_threads);
     let mut dag = Dag::new();
     dag.add(OverlapStep)
@@ -144,7 +156,7 @@ fn ran(config: Config, kept: bool) -> Plan<MainBus> {
         .add(DfHessian::<Casscf>(PhantomData))
         .add(CasscfHessianResponseStep)
         .add(Nevpt2HessianResponseStep)
-        .add(Probe);
+        .add(probe);
     if kept {
         dag.request(
             Nevpt2HessianResponseStep,
@@ -174,7 +186,7 @@ fn the_kept_stacks_through_the_product_give_the_hvp_part_sc_and_pc() {
     let _card = fb_core_gpu::device::hold_the_card();
     for (contraction, rows) in [("sc", Some(in_plane())), ("pc", None)] {
         let start = std::time::Instant::now();
-        let plan = ran(config(contraction, rows), true);
+        let plan = ran(config(contraction, rows), true, Probe);
         let response = plan.output(Nevpt2HessianResponseStep);
         let report = response.report();
         assert_eq!(
@@ -216,7 +228,75 @@ fn without_the_request_nothing_is_kept() {
         return;
     }
     let _card = fb_core_gpu::device::hold_the_card();
-    let plan = ran(config("pc", None), false);
+    let plan = ran(config("pc", None), false, Probe);
     assert!(plan.output(Nevpt2HessianResponseStep).kept().is_none());
     assert!(plan.output(Probe).paired.is_none());
+}
+
+/// The parts of [`Widths`] over `config`'s plan: each width's within
+/// [`SAME`] of the one batch's largest element, the degenerate pairs'
+/// within [`PAIRS_SAME`], and that largest element.
+fn the_widths_agree(name: &str, config: Config) -> f64 {
+    let start = std::time::Instant::now();
+    let plan = ran(config, false, Widths);
+    let out = plan.output(Widths);
+    let [narrow @ .., whole] = &out.widths[..] else {
+        panic!("no width ran");
+    };
+    assert_eq!(narrow.len(), 2, "one direction a batch and three batches");
+    for (parts, batches) in narrow
+        .iter()
+        .zip(["one direction a batch", "three batches"])
+    {
+        let named = ["hvp", "tau", "kappa", "kappa_oo", "degenerate"];
+        for ((part, want), term) in parts.iter().zip(whole).zip(named) {
+            let bar = if term == "degenerate" {
+                PAIRS_SAME
+            } else {
+                SAME
+            };
+            let (top, off) = (max_abs(want), max_abs_diff(part, want));
+            println!("{name}, {batches}, {term}: off {off:.3e} of max {top:.3e}");
+            assert!(
+                off <= bar * top,
+                "{name}, {batches}, {term}: {off:e} of {top:e}"
+            );
+        }
+    }
+    println!("{name}: {:.1} s", start.elapsed().as_secs_f64());
+    max_abs(&whole[4])
+}
+
+/// The one-root PC product's batches at every width, of the skew water.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_pc_products_parts_are_one_at_every_batch_width() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let _card = fb_core_gpu::device::hold_the_card();
+    let pairs = the_widths_agree(CASE, config("pc", None));
+    assert!(pairs.to_bits() == 0, "no degenerate pair: {pairs:e}");
+}
+
+/// The same of C3v ammonia, whose two virtual e pairs' Λ̇ ride one in the
+/// last batch's walk and one in its own, or both in the last's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the fixture's SCF and CASSCF take a fraction of its run:
+// a run directory's guard costs what it saves.
+fn the_degenerate_pairs_part_is_one_at_every_batch_width() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let _card = fb_core_gpu::device::hold_the_card();
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/nevpt2_hessian");
+    let text = std::fs::read_to_string(dir.join("nh3_c3v_631g.toml")).unwrap();
+    let mut config = Config::parse(&format!("{text}[hessian]\n"), &dir).unwrap();
+    config.output = None;
+    config.resources.nan_fill = true;
+    let pairs = the_widths_agree("nh3_c3v_631g", config);
+    assert!(pairs > 0.0, "the pairs have a part");
 }

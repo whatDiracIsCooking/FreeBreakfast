@@ -5,19 +5,21 @@
 
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch, Span};
-use fb_core_gpu::device::part;
+use fb_core_gpu::device::{DeviceSlice, part};
 use fb_core_gpu::flow::{Held, Read};
 use fb_core_gpu::scope;
-use fb_mrpt::nevpt2::hessian::RotationTerms;
+use fb_mrpt::nevpt2::hessian::{RotationTerms, WSource};
 
+use super::super::batches::Loop;
 use super::super::eigenvector::{Nevpt2EigenvectorResponseOutput, Nevpt2EigenvectorResponseStep};
 use super::super::pairs_dw::Keep;
+use super::super::pc_batches::pc_product;
 use super::super::pc_qd::qd_state;
-use super::super::product::{At, Product, Run, Wz, product};
+use super::super::product::{At, DegenerateTenants, Product, Run, Wz, sc_product};
 use super::super::qd_pairs::{PairTenants, QdCarve, each_pair};
 use super::super::qd_product::w_of;
 use super::super::tenants::{PcTenants, copy_up};
-use super::super::terms::{Turn, rotation};
+use super::super::terms::{Turn, adjoint_up, rotation, turned};
 use super::point::{Fixed, Point};
 use super::tangents::{Kept, Tangents};
 use super::{Body, Reads};
@@ -35,7 +37,7 @@ pub(super) struct Spans {
 
 /// The product's terms and tenants, the stage's result.
 pub(super) struct Produced<'a> {
-    pub(super) product: Product<'a>,
+    pub(super) product: Product,
     /// A QD state's product's tenants, which its coupling pairs' take
     /// after.
     qd_carve: Option<QdCarve<'a>>,
@@ -44,7 +46,8 @@ pub(super) struct Produced<'a> {
     zc: DeviceScratch<'a, f64>,
     h_bar: DeviceScratch<'a, f64>,
     lambda: DeviceScratch<'a, f64>,
-    /// The coordinates' X(t) at (h̄, Λ), filled anew with them.
+    /// The coordinates' X(t) at (h̄, Λ), filled anew with them; the
+    /// Lagrangian's with the product where it goes by batches.
     x_t: DeviceScratch<'a, f64>,
     /// The product's host work.
     h_work: PinnedScratch<'a, f64>,
@@ -57,7 +60,8 @@ impl Reads<'_> {
     /// the `point` and the coordinates' stacks `kept`.
     fn product_at<'s>(&'s self, point: &'s Fixed<'_>, kept: &'s Kept<'_>) -> At<'s> {
         let (m2, qm2, k) = (self.lens.m2, self.lens.qm2, kept.q.k());
-        let stacks = (part(&kept.h_dot, 0, k * m2), part(&kept.b_dot, 0, k * qm2));
+        let whole = (k * qm2).min(kept.b_dot.len());
+        let stacks = (part(&kept.h_dot, 0, k * m2), part(&kept.b_dot, 0, whole));
         let stacks = (stacks.0, stacks.1, part(&kept.c_dot, 0, k * self.lens.rd));
         let kappas = (
             part(&kept.kappa, 0, k * m2),
@@ -78,15 +82,37 @@ impl Reads<'_> {
             rotating: (stacks.0, stacks.1, kappas.0, kappas.1),
         }
     }
+
+    /// What W^x is walked at: the reads, the `point`'s first derivatives
+    /// and the coordinates `kept`, their rows `q_t` on gpu0.
+    fn source<'s>(
+        &'s self,
+        point: &'s Fixed<'_>,
+        kept: &'s Kept<'_>,
+        q_t: &'s DeviceScratch<'_, f64>,
+    ) -> WSource<'s> {
+        WSource {
+            manager: self.manager,
+            dims: &self.shared.dims.eri,
+            bases: (&self.shared.basis, self.aux),
+            ao: (&point.s_x[..], &point.h_x[..]),
+            m1: point.m1(self.lens.q),
+            c: self.c,
+            coordinates: &kept.q,
+            q_t: part(q_t, 0, kept.q.rows().len()),
+        }
+    }
 }
 
 impl<'a> Body<'_, 'a> {
     /// The product at `point` and the `tangents`' stacks, at
-    /// `nevpt2_response`'s z^c: a QD state's at W = R_P R_Pᵀ, else one
-    /// root's.
+    /// `nevpt2_response`'s z^c: a QD state's at W = R_P R_Pᵀ, one root's
+    /// SC, or its PC a batch of directions at a time, the Lagrangian's
+    /// adjoint up first and the coordinates' X(t) there filled with it.
     ///
     /// # Errors
-    /// z^c's upload's, [`w_of`]'s, [`qd_state`]'s or [`product`]'s.
+    /// An upload's, [`w_of`]'s, [`qd_state`]'s, [`sc_product`]'s or
+    /// [`pc_product`]'s.
     ///
     /// # Panics
     /// If the copies' host end is not home: an earlier copy failed and
@@ -101,12 +127,18 @@ impl<'a> Body<'_, 'a> {
         let r = self.r;
         let scratch = r.scratch;
         let stage = scope!(info, "product");
-        let [z, mut zc, h_bar, lambda, x_t] =
+        let [z, mut zc, mut h_bar, mut lambda, mut x_t] =
             spans.multipliers.map(|span| scratch.device(GPU0, span));
         let home = self.io.take().expect("the copies' host end is home");
         self.io = Some(copy_up(held, home, &r.lagrangian.zc[..], &mut zc)?);
         let mut h_work = scratch.pinned(GPU0, spans.h_work);
         let ev = r.view.read_optional(Nevpt2EigenvectorResponseStep);
+        let z_c = part(&zc, 0, r.lens.m2);
+        if tangents.walked.is_some() {
+            let to = [&mut h_bar, &mut lambda];
+            let adjoint = r.lagrangian.adjoint(0);
+            adjoint_up(held, &adjoint, to, &mut self.io, &mut point.b_end)?;
+        }
         let at = r.product_at(&point.fixed, &tangents.kept);
         let mut run = Run {
             sigma: &mut point.sigma,
@@ -115,10 +147,34 @@ impl<'a> Body<'_, 'a> {
             h_work: &mut h_work[..],
             work: &mut tangents.work,
         };
-        let z_c = part(&zc, 0, r.lens.m2);
-        let (product, qd_carve) = match r.quasi {
+        let (product, qd_carve) = match &mut tangents.walked {
+            Some(walked) => {
+                let t = spans.pc_tenants;
+                let [_, paired] = t.products;
+                let mut on = Loop {
+                    width: walked.width,
+                    source: r.source(&point.fixed, &tangents.kept, &walked.q_t),
+                    t: part(&walked.t, 0, at.stacks.0.len()),
+                    h_bar: part(&h_bar, 0, r.lens.m2),
+                    lambda: part(&lambda, 0, r.lens.qm2),
+                    slab: &mut walked.slab,
+                    paired: &mut scratch.device(GPU0, paired),
+                    x_t: &mut x_t,
+                    run: &mut walked.run,
+                    walk: &mut tangents.walk,
+                    io: &mut self.io,
+                    kept: self.out.kept.as_mut().map(|(stacks, _)| &mut stacks[1][..]),
+                };
+                let tenants = DegenerateTenants {
+                    scratch: &mut scratch.device(GPU0, t.degenerate),
+                    info: &mut scratch.device(GPU0, t.info),
+                    host_info: &mut Some(scratch.pinned(GPU0, t.h_info)),
+                };
+                let terms = pc_product(held, &at, z_c, &mut on, tenants, run.again())?;
+                (Product::Pc(terms), None)
+            }
             // W = R_P R_Pᵀ of the state's H_eff eigenvector, term (ii)'s.
-            true => {
+            None if r.quasi => {
                 let w = w_of(r.lagrangian, ev.as_deref())?;
                 let mut carve = QdCarve::carve(spans.pc_tenants, spans.pair, scratch);
                 let dynamic = tangents.dynamic.as_ref();
@@ -131,10 +187,7 @@ impl<'a> Body<'_, 'a> {
                 let terms = qd_state(held, &at, wz, &mut carve, run.again())?;
                 (Product::Qd(terms), Some(carve))
             }
-            false => (
-                product(held, &at, spans.pc_tenants, scratch, z_c, run.again())?,
-                None,
-            ),
+            None => (Product::Sc(sc_product(held, &at, z_c, run.again())?), None),
         };
         drop(stage);
         Ok(Produced {
@@ -184,7 +237,10 @@ impl<'a> Body<'_, 'a> {
             end: &mut *run.end,
             work: &mut *run.work,
         };
-        let rotation = rotation(held, r.f, &r.lagrangian.adjoint(0), turn)?;
+        let rotation = match tangents.walked {
+            Some(_) => turned(held, r.f, turn)?,
+            None => rotation(held, r.f, &r.lagrangian.adjoint(0), turn)?,
+        };
         // Each coupling pair's, at its W^PQ and kept z^c and adjoint.
         if let (Some(carve), Some(into), Some(ev)) = (
             produced.qd_carve.as_mut(),

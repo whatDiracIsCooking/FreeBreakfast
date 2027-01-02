@@ -7,18 +7,22 @@
 
 mod stacks;
 
+use std::ops::Range;
+
 use fb_basis::BasisSet;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Result;
-use fb_core_gpu::device::Part;
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Part, part, part_mut};
+use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mrpt::functional::Functional;
-use fb_mrpt::nevpt2::hessian::Coordinates;
+use fb_mrpt::nevpt2::hessian::{Coordinates, accumulate};
 use fb_mrpt::nevpt2::hessian_tangents::Degenerate;
 pub(super) use stacks::{Scratch, Stacks, stacks};
 
 use crate::bus::Shared;
+use crate::steps::GPU0;
 use crate::steps::hessian::sum::Hessian;
 
 /// Q from `[hessian] coordinates`, its k rows each a coordinate over the
@@ -103,6 +107,101 @@ pub(super) struct At<'a> {
     pub(super) strings: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
     pub(super) vector: Part<'a, f64>,
     pub(super) qd: Option<(&'a [f64], &'a [f64])>,
+}
+
+/// The lengths [`stacks`]' stages index by: an orbital block, B's, the
+/// Cartesians, the packed pairs, the determinants (every root's) and the
+/// coordinates.
+#[derive(Clone, Copy)]
+struct Lens {
+    m2: usize,
+    qm2: usize,
+    x: usize,
+    count: usize,
+    dim: usize,
+    coords: usize,
+}
+
+impl Lens {
+    fn of(point: &At<'_>, q_t: &Part<'_, f64>) -> Self {
+        let dims = &point.shared.dims;
+        let (m, q, x) = (dims.n_ao, dims.eri.n_aux, 3 * dims.n_atom);
+        Self {
+            m2: m * m,
+            qm2: q * m * m,
+            x,
+            count: point.pairs.count(),
+            dim: point.vector.len(),
+            // The coordinates' count, k: Qᵀ is x × k.
+            coords: q_t.len() / x,
+        }
+    }
+}
+
+/// Where [`stacks`] leaves the coordinates' Ḃ.
+pub(super) enum Fitted<'a, D> {
+    /// Every coordinate's Ḃ, k columns, each run's Cartesian Ḃ^x formed in
+    /// `chunk` first.
+    Whole { b_dot: &'a mut D, chunk: &'a mut D },
+    /// What [`batches`](super::batches::batches) forms Ḃ from, a
+    /// batch at a time: `w` the first batch's W = Σ_x Q_ix W^x, `width`
+    /// columns, and `t` every coordinate's T = τ + κ, `n_mo²` each. A
+    /// run's Ḃ^x is formed in W^x's own slab, once `w` has its share.
+    Batch {
+        w: &'a mut D,
+        width: usize,
+        t: &'a mut D,
+    },
+}
+
+impl<'a, D: DeviceSliceMut<f64>> Fitted<'a, D> {
+    /// A batch's at a `width` over its W and T, `batch`, else the stack
+    /// and a run's Ḃ, `whole`.
+    pub(super) fn of(width: Option<usize>, whole: [&'a mut D; 2], batch: [&'a mut D; 2]) -> Self {
+        let ([b_dot, chunk], [w, t]) = (whole, batch);
+        match width {
+            Some(width) => Self::Batch { w, width, t },
+            None => Self::Whole { b_dot, chunk },
+        }
+    }
+
+    /// The slab the run's Ḃ^x is formed in, W^x in it: `chunk`, or the
+    /// run's `w_x` itself once the first batch's W and T have the run's
+    /// `columns`' W^x and τ^x, `tau`, by [`accumulate`] at Qᵀ `q_t`; T's
+    /// κ follows with the run's tangents.
+    ///
+    /// # Errors
+    /// The copy's or [`accumulate`]'s failure.
+    fn slab<'s>(
+        &'s mut self,
+        held: &mut Held<'_>,
+        lens: Lens,
+        q_t: Part<'_, f64>,
+        columns: Range<usize>,
+        w_x: &'s mut D,
+        tau: Part<'_, f64>,
+    ) -> Result<&'s mut D> {
+        let gpu = held.gpu(GPU0);
+        let (first, s, x) = (columns.start, columns.len(), lens.x);
+        let w = part(&*w_x, 0, s * lens.qm2);
+        match self {
+            Self::Whole { chunk, .. } => {
+                let into = &mut part_mut(*chunk, 0, s * lens.qm2);
+                gpu.stream().copy_device(into, &w)?;
+                Ok(chunk)
+            }
+            Self::Batch { w: to, width, t } => {
+                for (chunk, rows, stack, b) in
+                    [(w, lens.qm2, to, *width), (tau, lens.m2, t, lens.coords)]
+                {
+                    let q_b = part(&q_t, 0, b * x);
+                    let stack = &mut part_mut(*stack, 0, b * rows);
+                    accumulate(gpu, (q_b, x), (first, s), (chunk, rows), stack)?;
+                }
+                Ok(w_x)
+            }
+        }
+    }
 }
 
 /// What [`stacks`] found beside the stacks: the largest |κ_oo| over the

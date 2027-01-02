@@ -104,12 +104,14 @@ pub fn tangents_scratch(f: &Functional, n_det: usize, count: usize) -> Result<(u
 ///
 /// The stacks are `h_dot` and `kappa` `n_mo²` a coordinate (κ
 /// column-major, κ_pq at `p + n_mo q`), `b_dot` `n_aux n_mo²` in `b_mo`'s
-/// layout; ċ^x is `z_c` as it stands. The point is the builders'
+/// layout, which comes in holding the run's W^x and leaves holding Ḃ^x, so
+/// that a run holds one such slab a coordinate; ċ^x is `z_c` as it
+/// stands. The point is the builders'
 /// tangent's: `h_mo` (`Cᵀ h C`), `b_mo` (B over every orbital,
 /// `[p][q][Q]`) and the unit CI vector `vector` over `alpha` and `beta`,
-/// C's core and virtuals canonical. `(h_x, tau, w)` are the run's
-/// [`fb_mcscf::derivative::Tenants::integrals`], `n_mo²`, `n_mo²` and
-/// `n_aux n_mo²` a coordinate; `(z_o, z_c)` its CP-CASSCF columns, the
+/// C's core and virtuals canonical. `(h_x, tau)` and W^x are the run's
+/// [`fb_mcscf::derivative::Tenants::integrals`], h^x and τ^x `n_mo²` a
+/// coordinate; `(z_o, z_c)` its CP-CASSCF columns, the
 /// packed pairs ([`Pairs`]) and the determinants a coordinate. `pc` takes
 /// PC's degenerate-pair rule. `scratch` holds [`tangents_scratch`]'s
 /// device doubles and `host` its pinned ones; the call waits on the stream
@@ -129,9 +131,8 @@ pub fn tangents_scratch(f: &Functional, n_det: usize, count: usize) -> Result<(u
     "h_MO is n_mo² and B_MO n_aux n_mo²"
 )]
 #[debug_requires(
-    eq!(h_x.len() % (f.n_mo() * f.n_mo()), 0) && eq!(tau.len(), h_x.len())
-        && eq!(w.len(), f.counts.aux * h_x.len()),
-    "h^x and τ^x are whole n_mo² coordinates and W^x n_aux n_mo² each"
+    eq!(h_x.len() % (f.n_mo() * f.n_mo()), 0) && eq!(tau.len(), h_x.len()),
+    "h^x and τ^x are whole n_mo² coordinates"
 )]
 #[debug_requires(
     eq!(
@@ -143,7 +144,8 @@ pub fn tangents_scratch(f: &Functional, n_det: usize, count: usize) -> Result<(u
     "λ^x is the pairs and the determinants a coordinate"
 )]
 #[debug_requires(
-    eq!(h_dot.len(), h_x.len()) && eq!(kappa.len(), h_x.len()) && eq!(b_dot.len(), w.len()),
+    eq!(h_dot.len(), h_x.len()) && eq!(kappa.len(), h_x.len())
+        && eq!(b_dot.len(), f.counts.aux * h_x.len()),
     "the stacks are the run's"
 )]
 #[debug_requires(le!(1, f.counts.act), "an active space")]
@@ -158,7 +160,7 @@ pub fn tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
     vector: &impl DeviceSlice<f64>,
-    (h_x, tau, w): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    (h_x, tau): (Part<'_, f64>, Part<'_, f64>),
     (z_o, z_c): (Part<'_, f64>, Part<'_, f64>),
     (first, pc): (usize, bool),
     (h_dot, b_dot, kappa): (
@@ -210,7 +212,6 @@ pub fn tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let run = Run {
         h_x: &h_x,
         tau: &tau,
-        w: &w,
         z_o: &z_o,
     };
     let mut stacks = Stacks {
@@ -380,8 +381,6 @@ struct Run<'a, 'p> {
     h_x: &'a Part<'p, f64>,
     /// τ^x, `n_mo²` a coordinate.
     tau: &'a Part<'p, f64>,
-    /// W^x, `n_aux n_mo²` a coordinate.
-    w: &'a Part<'p, f64>,
     /// z_o, the packed pairs a coordinate.
     z_o: &'a Part<'p, f64>,
 }
@@ -390,7 +389,7 @@ struct Run<'a, 'p> {
 struct Stacks<'a, Hd, Bd, K> {
     /// ḣ^x, `n_mo²` a coordinate.
     h_dot: &'a mut Hd,
-    /// Ḃ^x, `n_aux n_mo²` a coordinate.
+    /// W^x going in and Ḃ^x coming out, `n_aux n_mo²` a coordinate.
     b_dot: &'a mut Bd,
     /// κ^x, `n_mo²` a coordinate.
     kappa: &'a mut K,
@@ -449,8 +448,8 @@ impl Transform<'_, '_> {
 
     /// Step 1's orbital half over a run of coordinates, `h_x.len() / n_mo²`
     /// of them: κ_nr^x unpacked from `z_o` into `kappa`, and ḣ^x = h^x +
-    /// O(h, τ^x + κ_nr^x) and Ḃ^x = W^x + O(B, τ^x + κ_nr^x) into `h_dot`
-    /// and `b_dot`, through `t`, `n_mo²`.
+    /// O(h, τ^x + κ_nr^x) into `h_dot` and O(B, τ^x + κ_nr^x) onto
+    /// `b_dot`'s W^x, through `t`, `n_mo²`.
     fn nonredundant(
         &self,
         pairs: &Pairs,
@@ -465,7 +464,7 @@ impl Transform<'_, '_> {
     ) -> Status {
         let gpu = self.gpu;
         let Sizes { m, q, mi, .. } = self.sizes;
-        let Run { h_x, tau, w, z_o } = *run;
+        let Run { h_x, tau, z_o } = *run;
         let (m2, qm2) = (m * m, q * m * m);
         let count = pairs.count();
         for j in 0..h_x.len() / m2 {
@@ -480,7 +479,6 @@ impl Transform<'_, '_> {
                 part_mut(&mut *stacks.b_dot, j * qm2, qm2),
             );
             gpu.stream().copy_device(&mut h_j, &part(h_x, j * m2, m2))?;
-            gpu.stream().copy_device(&mut b_j, &part(w, j * qm2, qm2))?;
             self.one_index(&*t, &mut h_j, &mut b_j)?;
         }
         Ok(())

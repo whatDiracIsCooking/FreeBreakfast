@@ -46,15 +46,41 @@ pub(super) struct Turn<'s, 'p, 'l, 'h, 'b, D> {
     pub(super) work: &'s mut D,
 }
 
-/// τκ, κκ and the κ_oo rows ([`rotation_terms`]) at an MO `adjoint`, over
-/// the coordinates' X(t) there ([`rotation_x`]), filled first.
-///
-/// The adjoint is the Lagrangian's or a coupling pair's, its h̄ and Λ up
-/// into `at`'s `h_bar` and `lambda` through the host ends `io` and
-/// `b_end`, each home again after, over the coordinates' stacks.
+/// τκ, κκ and the κ_oo rows at an MO `adjoint`: the adjoint up
+/// ([`adjoint_up`]), the coordinates' X(t) there from the whole stacks
+/// ([`rotation_x`]), then [`turned`].
 ///
 /// # Errors
-/// An upload's, [`rotation_x`]'s or [`rotation_terms`]' failure.
+/// [`adjoint_up`]'s, [`rotation_x`]'s or [`turned`]'s.
+pub(super) fn rotation<D: DeviceSliceMut<f64>>(
+    held: &mut Held<'_>,
+    f: &Functional,
+    adjoint: &MoAdjoint<'_>,
+    at: Turn<'_, '_, '_, '_, '_, D>,
+) -> Result<RotationTerms> {
+    adjoint_up(
+        held,
+        adjoint,
+        [&mut *at.h_bar, &mut *at.lambda],
+        at.io,
+        at.b_end,
+    )?;
+    let m2 = f.n_mo() * f.n_mo();
+    let (h_bar, lambda) = (
+        part(&*at.h_bar, 0, m2),
+        part(&*at.lambda, 0, f.counts.aux * m2),
+    );
+    let (h_dot, b_dot, _, _) = at.stacks;
+    rotation_x(held.gpu(GPU0), f, h_bar, lambda, h_dot, b_dot, at.x_t)?;
+    turned(held, f, at)
+}
+
+/// An MO `adjoint`'s h̄ and Λ, the Lagrangian's or a coupling pair's, up
+/// into `to` through the host ends `io`, the copies', and `b_end`, B's, each
+/// home again after.
+///
+/// # Errors
+/// An upload's failure.
 ///
 /// # Panics
 /// If a host end is not home: an earlier copy failed and took it.
@@ -62,28 +88,43 @@ pub(super) struct Turn<'s, 'p, 'l, 'h, 'b, D> {
     adjoint.lambda.0.iter().all(Option::is_none),
     "Λ is on the host, no row of it on a device"
 )]
-pub(super) fn rotation<D: DeviceSliceMut<f64>>(
+pub(super) fn adjoint_up(
+    held: &mut Held<'_>,
+    adjoint: &MoAdjoint<'_>,
+    to: [&mut DeviceScratch<'_, f64>; 2],
+    io: &mut Option<PinnedScratch<'_, f64>>,
+    b_end: &mut Option<PinnedScratch<'_, f64>>,
+) -> Status {
+    let [h_bar, lambda] = to;
+    let host = io.take().expect("the copies' host end is home");
+    *io = Some(copy_up(held, host, adjoint.h_bar, h_bar)?);
+    let host = b_end.take().expect("B's host end is home");
+    *b_end = Some(copy_up(held, host, adjoint.lambda.1, lambda)?);
+    Ok(())
+}
+
+/// τκ, κκ and the κ_oo rows ([`rotation_terms`]) at the adjoint in `at`'s
+/// `h_bar` and `lambda`, over the coordinates' X(t) in its `x_t`, filled
+/// there; `at`'s Ḃ is not read.
+///
+/// # Errors
+/// [`rotation_terms`]' failure.
+pub(super) fn turned<D: DeviceSliceMut<f64>>(
     held: &mut Held<'_>,
     f: &Functional,
-    adjoint: &MoAdjoint<'_>,
     at: Turn<'_, '_, '_, '_, '_, D>,
 ) -> Result<RotationTerms> {
-    let (h_bar, lambda, x_t) = (at.h_bar, at.lambda, at.x_t);
     let m2 = f.n_mo() * f.n_mo();
-    let host = at.io.take().expect("the copies' host end is home");
-    *at.io = Some(copy_up(held, host, adjoint.h_bar, h_bar)?);
-    let host = at.b_end.take().expect("B's host end is home");
-    *at.b_end = Some(copy_up(held, host, adjoint.lambda.1, lambda)?);
-    let gpu = held.gpu(GPU0);
-    let adjoint = (part(&*h_bar, 0, m2), part(&*lambda, 0, f.counts.aux * m2));
-    let (h_dot, b_dot, kappa, kappa_nr) = at.stacks;
-    rotation_x(gpu, f, adjoint.0, adjoint.1, h_dot, b_dot, x_t)?;
+    let (h_dot, _, kappa, kappa_nr) = at.stacks;
     rotation_terms(
-        gpu,
+        held.gpu(GPU0),
         f,
         at.point_mo,
-        adjoint,
-        (part(&*x_t, 0, h_dot.len()), kappa, kappa_nr),
+        (
+            part(&*at.h_bar, 0, m2),
+            part(&*at.lambda, 0, f.counts.aux * m2),
+        ),
+        (part(&*at.x_t, 0, h_dot.len()), kappa, kappa_nr),
         at.end,
         at.work,
     )

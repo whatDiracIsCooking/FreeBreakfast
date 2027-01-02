@@ -168,7 +168,7 @@ pub(super) fn qd_product<D: DeviceSliceMut<f64>>(
 /// clusters and rotation shift; the mixing step `mix`, infinite where nothing mixes;
 /// the tangents' `found`, and max |θ| and ζ's `zeta_shares` a QD state's.
 pub(super) fn report(
-    product: &Product<'_>,
+    product: &Product,
     mix: f64,
     found: &Found,
     zeta_shares: Option<f64>,

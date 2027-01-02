@@ -169,10 +169,10 @@ impl Nevpt2HessianResponseOutput {
         self.report.clone()
     }
 
-    /// The directions a chunk of the SC product takes: the widest whose
+    /// The directions a batch of the product takes: the widest whose
     /// scratch is within `[eri] mem_per_gpu` (unset,
     /// [`DEFAULT_MEM_PER_GPU`](crate::DEFAULT_MEM_PER_GPU)), from one
-    /// direction and its partner to every coordinate's
+    /// direction (SC's and its partner) to every coordinate's
     /// (`docs/nevpt2_hessian.md`, "What it holds").
     #[must_use]
     pub fn directions(&self) -> usize {
