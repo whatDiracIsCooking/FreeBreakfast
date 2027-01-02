@@ -35,7 +35,7 @@ use fb_hessian_levers::{Row, Spec, converge, provenance, scratch_directory, tabl
 use fb_mrpt::nevpt2::hessian::Coordinates;
 
 use state::{State, Today};
-use step::{Made, Width, make};
+use step::{Given, Made, Width, make};
 
 /// The Hessian against today's, of today's largest element.
 const BAR: f64 = 1e-10;
@@ -105,41 +105,82 @@ fn stages(made: &Made) -> String {
     )
 }
 
-/// One case at each of `widths`: its rows, today's first, and the last
-/// width's parts.
+/// One case: today's parts in this binary's plan, then each of `widths` over
+/// that plan's inputs. Its rows, today's against the run's Hessian and every
+/// other against today's row, and the last width's parts.
 fn measure(
     case: &str,
     state: &Arc<State>,
     today: &Today,
-    widths: &[Width],
-) -> Result<(Vec<Row>, Made)> {
-    let (mut rows, mut last) = (Vec::new(), None);
-    for &width in widths {
-        let made = make(state, width)?;
-        let (hessian, parts) = replaced(today, &made, &state.q);
-        let error = relative(&hessian, &today.hessian);
-        println!(
-            "{case}, {width:?}: the product's part {:.1e}, τκ {:.1e}, κκ {:.1e}, κ_oo {:.1e}, the \
-             Hessian {error:.1e}; Λ̇'s asymmetry in O*_B {:.1e}, the least t* {:.3e} bohr\n  \
-             seconds: {}{}",
-            parts[0],
-            parts[1],
-            parts[2],
-            parts[3],
-            made.asymmetry,
-            made.lift_step,
-            stages(&made),
-            scopes(&made)
-        );
-        let variant = match width {
-            Width::Batch(b) => format!("{b} a batch"),
-            _ => "today".into(),
-        };
-        rows.push(row(case, variant, &made, state.q.k(), error));
+    widths: &[usize],
+) -> Result<(Vec<Row>, Made, Made)> {
+    let first = make(state, Width::Today, Given::Own)?;
+    let (hessian, parts) = replaced(today, &first, &state.q);
+    let error = relative(&hessian, &today.hessian);
+    report(case, "today, against the run", &first, parts, error);
+    let mut rows = vec![row(case, "today".into(), &first, state.q.k(), error)];
+    let inputs = first.inputs.clone().expect("today's keeps its inputs");
+    let mut last = None;
+    for &b in widths {
+        let made = make(state, Width::Batch(b), Given::All(Arc::clone(&inputs)))?;
+        let error = against(today, &made, &first, &state.q);
+        let parts = errors(&made, &first);
+        report(case, &format!("{b} a batch"), &made, parts, error);
+        rows.push(row(case, format!("{b} a batch"), &made, state.q.k(), error));
         last = Some(made);
     }
     let last = last.ok_or_else(|| Error::config("no width"))?;
-    Ok((rows, last))
+    Ok((rows, first, last))
+}
+
+/// The Hessian at `made`'s parts against that at `first`'s.
+fn against(today: &Today, made: &Made, first: &Made, q: &Coordinates) -> f64 {
+    relative(&replaced(today, made, q).0, &replaced(today, first, q).0)
+}
+
+/// Each part's largest difference, relative to its largest element.
+fn errors(made: &Made, first: &Made) -> [f64; 4] {
+    let (x, y) = (&made.rotation, &first.rotation);
+    [
+        relative(&made.hvp, &first.hvp),
+        relative(&x.tau, &y.tau),
+        relative(&x.kappa, &y.kappa),
+        relative(&x.kappa_oo, &y.kappa_oo),
+    ]
+}
+
+fn report(case: &str, variant: &str, made: &Made, parts: [f64; 4], error: f64) {
+    println!(
+        "{case}, {variant}: the product's part {:.1e}, τκ {:.1e}, κκ {:.1e}, κ_oo {:.1e}, the \
+         Hessian {error:.1e}; Λ̇'s asymmetry in O*_B {:.1e}, the least t* {:.3e} bohr\n  \
+         seconds: {}{}",
+        parts[0],
+        parts[1],
+        parts[2],
+        parts[3],
+        made.asymmetry,
+        made.lift_step,
+        stages(made),
+        scopes(made)
+    );
+}
+
+/// How far today's own Hessian moves between plans: four more of today's
+/// runs, each with its own B, then four over `first`'s B.
+fn spread(state: &Arc<State>, today: &Today, first: &Made) -> Result<()> {
+    let inputs = first.inputs.as_ref().expect("today's keeps its inputs");
+    for (name, given) in [
+        ("its own B", Given::Own),
+        ("the first's B", Given::Tensor(Arc::clone(inputs))),
+    ] {
+        let mut off = Vec::new();
+        for _ in 0..4 {
+            let made = make(state, Width::Today, given.clone())?;
+            off.push(format!("{:.1e}", against(today, &made, first, &state.q)));
+        }
+        println!("today's again, each with {name}: the Hessian moves by {off:?}");
+    }
+    Ok(())
 }
 
 fn row(case: &str, variant: String, made: &Made, directions: usize, error: f64) -> Row {
@@ -160,7 +201,7 @@ fn row(case: &str, variant: String, made: &Made, directions: usize, error: f64) 
 
 /// `spec` converged, and its rows at `widths`; with `partnered`, direction
 /// 0's rerun too, its column against the last width's.
-fn case(name: &str, spec: Spec, widths: &[Width], partnered: bool, scratch: &Path) -> Result<bool> {
+fn case(name: &str, spec: Spec, widths: &[usize], partnered: bool, scratch: &Path) -> Result<bool> {
     let reference = converge(&with_hessian(spec), scratch)?;
     println!(
         "today's run: {:.1} s, {}",
@@ -170,23 +211,24 @@ fn case(name: &str, spec: Spec, widths: &[Width], partnered: bool, scratch: &Pat
     let today = Today::new(&reference)?;
     let state = Arc::new(State::new(&reference)?);
     println!("W = {:?}", state.w);
-    let (mut rows, whole) = measure(name, &state, &today, widths)?;
+    let (mut rows, first, whole) = measure(name, &state, &today, widths)?;
     if partnered {
-        let made = make(&state, Width::Partnered)?;
+        spread(&state, &today, &first)?;
+        let inputs = first.inputs.clone().expect("today's keeps its inputs");
+        let made = make(&state, Width::Partnered, Given::All(inputs))?;
         let error = relative(&made.hvp, &whole.hvp[..state.q.k()]);
         println!("direction 0 with its partner: {}", stages(&made));
         rows.push(row(name, "a partnered rerun".into(), &made, 1, error));
     }
     println!("\n{}\n\n{}", provenance()?, table(&rows));
-    Ok(rows.iter().all(|r| r.error.is_some_and(|e| e <= BAR)))
+    // Today's row is held to the run's, which refitted B: no bar.
+    Ok(rows[1..].iter().all(|r| r.error.is_some_and(|e| e <= BAR)))
 }
 
 /// The acceptance's runs; whether every bar held.
 fn accept(scratch: &Path) -> Result<bool> {
-    let batch = Width::Batch;
-    let widths = [Width::Today, batch(1), batch(3), batch(12)];
     let name = "H₂CO, PC-QD, state 1 of 3";
-    case(name, Spec::nevpt2(3), &widths, true, scratch)
+    case(name, Spec::nevpt2(3), &[1, 3, 12], true, scratch)
 }
 
 /// The costs at a larger size: the same molecule in cc-pVTZ, #7906's
@@ -196,9 +238,8 @@ fn size(scratch: &Path) -> Result<bool> {
     spec.name = "nevpt2_tz".into();
     spec.basis = "cc-pvtz".into();
     spec.aux = "cc-pvtz-jkfit".into();
-    let widths = [Width::Today, Width::Batch(1), Width::Batch(3)];
     let name = "H₂CO cc-pVTZ, PC-QD, state 1 of 3";
-    case(name, spec, &widths, false, scratch)
+    case(name, spec, &[1, 3], false, scratch)
 }
 
 fn main() {

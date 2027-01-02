@@ -85,6 +85,27 @@ impl Seconds {
     }
 }
 
+/// What a plan makes for itself that its product then reads: B over the
+/// orbitals, and the tangents' stacks. Two plans' differ by round-off, which
+/// today's product amplifies (`directions_qd.md`), so a width is held
+/// against today's at one plan's.
+#[derive(Clone)]
+pub struct Inputs {
+    b_mo: Vec<f64>,
+    h_dot: Vec<f64>,
+    kappa: Vec<f64>,
+    c_dot: Vec<f64>,
+}
+
+/// Another plan's inputs a run takes in place of its own.
+#[derive(Clone)]
+pub enum Given {
+    Own,
+    /// B alone; the tangents are the run's own.
+    Tensor(Arc<Inputs>),
+    All(Arc<Inputs>),
+}
+
 /// What a run leaves on the host.
 #[derive(Clone)]
 pub struct Made {
@@ -106,6 +127,8 @@ pub struct Made {
     pub lift_step: f64,
     /// The step's scopes: each one's name, closes, seconds and host waits.
     pub scopes: Vec<(&'static str, u64, f64, u64)>,
+    /// The run's inputs, kept at [`Width::Today`].
+    pub inputs: Option<Arc<Inputs>>,
 }
 
 /// The operands on gpu0 through every stage.
@@ -260,7 +283,14 @@ fn layout(s: &State, width: Width, lwork: usize) -> Result<(Spans, Layout, Layou
         l.n * l.n + l.n * l.e.m,
     ];
     let work = device.span(most.into_iter().max().unwrap_or(0));
-    let io = [l.bq, l.x * l.count, l.x * l.rd, 3 * q * q, l.x * l.k];
+    let io = [
+        l.bq,
+        l.x * l.count,
+        l.x * l.rd,
+        3 * q * q,
+        l.x * l.k,
+        l.k * l.m2,
+    ];
     let io = pinned.span(io.into_iter().max().unwrap_or(0));
     let ends = [tangent_host, product.1, rotation_host, l.width * l.m2];
     let end = pinned.span(ends.into_iter().max().unwrap_or(0));
@@ -308,6 +338,7 @@ struct Parts {
 struct Shared {
     state: Arc<State>,
     width: Width,
+    given: Given,
     /// The bus's own, for the solver's size query.
     locks: Arc<Locks>,
 }
@@ -359,6 +390,7 @@ struct Body<'a, 'g, 'h> {
     info: DeviceScratch<'a, i32>,
     work: DeviceScratch<'a, f64>,
     end: Option<PinnedScratch<'a, f64>>,
+    io: Option<PinnedScratch<'a, f64>>,
     h_info: Option<PinnedScratch<'a, i32>>,
     h_work: PinnedScratch<'a, f64>,
     pool: &'a HeldPool,
@@ -740,11 +772,43 @@ impl Body<'_, '_, '_> {
         Ok((hvp, none))
     }
 
-    /// Every stage, then the parts.
-    fn run(&mut self) -> Result<(Vec<f64>, Terms)> {
+    /// `x`'s ḣ, κ and ċ in place of the run's, and T = τ + κ with them.
+    fn take(&mut self, x: &Inputs) -> Status {
+        let gpu = self.held.gpu(GPU0);
+        let st = &mut self.stacks;
+        if st.t.len() > 0 {
+            let mut t = read(gpu, &st.t, &mut self.io)?;
+            let own = read(gpu, &st.kappa, &mut self.io)?;
+            for ((t, k), own) in t.iter_mut().zip(&x.kappa).zip(&own) {
+                *t += k - own;
+            }
+            up(gpu, &t, &mut st.t, &mut self.io)?;
+        }
+        up(gpu, &x.h_dot, &mut st.h_dot, &mut self.io)?;
+        up(gpu, &x.kappa, &mut st.kappa, &mut self.io)?;
+        up(gpu, &x.c_dot, &mut st.c_dot, &mut self.io)
+    }
+
+    /// The run's own, before a stage has changed them.
+    fn inputs(&mut self) -> Result<Inputs> {
+        let gpu = self.held.gpu(GPU0);
+        let (st, io) = (&self.stacks, &mut self.io);
+        Ok(Inputs {
+            b_mo: read(gpu, &self.point.b_mo, io)?,
+            h_dot: read(gpu, &st.h_dot, io)?,
+            kappa: read(gpu, &st.kappa, io)?,
+            c_dot: read(gpu, &st.c_dot, io)?,
+        })
+    }
+
+    /// Every stage, then the parts; `given` over the run's tangents.
+    fn run(&mut self, given: &Given) -> Result<(Vec<f64>, Terms)> {
         let start = Instant::now();
         self.tangents()?;
         self.seconds.tangents = self.lap(start)?;
+        if let Given::All(x) = given {
+            self.take(x)?;
+        }
         if self.l.partnered {
             return self.partnered();
         }
@@ -913,8 +977,11 @@ impl Step<Parts> for DirectionsQdStep {
             c,
             (None, &mut slab[..l.bq]),
         )?;
+        if let Given::Tensor(x) | Given::All(x) = &shared.given {
+            slab[..l.bq].copy_from_slice(&x.b_mo);
+        }
         let b_mo = &mut part_mut(&mut point.b_mo, 0, l.bq);
-        turn_read!(held.gpu(GPU0).stream().upload(b_mo, slab)?)?;
+        let io = Some(turn_read!(held.gpu(GPU0).stream().upload(b_mo, slab)?)?);
         let st = spans.stacks;
         let mut body = Body {
             s,
@@ -950,6 +1017,7 @@ impl Step<Parts> for DirectionsQdStep {
             info: lease.device(GPU0, spans.info),
             work,
             end: Some(lease.pinned(GPU0, spans.end)),
+            io,
             h_info: Some(lease.pinned(GPU0, spans.h_info)),
             h_work: lease.pinned(GPU0, spans.h_work),
             pool: &out.pool,
@@ -961,7 +1029,11 @@ impl Step<Parts> for DirectionsQdStep {
             lift_step: f64::INFINITY,
             refused: Vec::new(),
         };
-        let (hvp, rotation) = body.run()?;
+        let (hvp, rotation) = body.run(&shared.given)?;
+        let inputs = match l.today {
+            true => Some(Arc::new(body.inputs()?)),
+            false => None,
+        };
         let [held, scratch, pinned] = spans.bytes.map(|b| b as u64);
         out.made = Some(Made {
             hvp,
@@ -975,6 +1047,7 @@ impl Step<Parts> for DirectionsQdStep {
             asymmetry: body.asymmetry,
             lift_step: body.lift_step,
             scopes: Vec::new(),
+            inputs,
         });
         Ok(())
     }
@@ -1000,11 +1073,12 @@ impl Step<Parts> for DirectionsQdStep {
     }
 }
 
-/// The parts of `state` at `width`, in a plan and a ledger of their own.
+/// The parts of `state` at `width`, in a plan and a ledger of their own,
+/// over `given`'s inputs.
 ///
 /// # Errors
 /// The caps', the plan's budget and its execution.
-pub fn make(state: &Arc<State>, width: Width) -> Result<Made> {
+pub fn make(state: &Arc<State>, width: Width, given: Given) -> Result<Made> {
     fb_core_gpu::check_library().map_err(Error::config)?;
     let devices = [0];
     let caps = Caps::read(&devices, &[None], None, Backing::Real)?;
@@ -1015,6 +1089,7 @@ pub fn make(state: &Arc<State>, width: Width) -> Result<Made> {
         shared: Shared {
             state: Arc::clone(state),
             width,
+            given,
             locks,
         },
         eri: Slot::new(),
