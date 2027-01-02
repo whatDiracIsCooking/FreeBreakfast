@@ -1,0 +1,973 @@
+//! The step that makes the product's and the rotation terms' parts at one
+//! width, today's or a batch's, and its plan.
+
+use std::ops::Range;
+use std::sync::Arc;
+use std::time::Instant;
+
+use fb_ci::sigma::{Sigma, SigmaSpans};
+use fb_ci::strings::{DeviceStringSet, StringSpans};
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::chunk_ranges;
+use fb_core_gpu::budget::{
+    Backing, Budget, Caps, DeviceBuf, DeviceScratch, Kind, Layout, Lease, Ledger, LockId,
+    ManagerId, PinnedScratch, Span,
+};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, part, part_mut, split_at_mut,
+    syevd_lwork,
+};
+use fb_core_gpu::flow::{
+    Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
+};
+use fb_core_gpu::turn_read;
+use fb_hessian_levers::{Eri, EriBus, EriStep, Fit};
+use fb_integrals::df_eri::EriManager;
+use fb_mcscf::derivative;
+use fb_mcscf::orbital_pairs::Pairs;
+use fb_mrpt::class::Batch;
+use fb_mrpt::intermediates::Lowerings;
+use fb_mrpt::nevpt2::hessian::{accumulate, rotation_scratch, rotation_terms};
+use fb_mrpt::nevpt2::hessian_product::{
+    pc_hessian_product, pc_hessian_product_pool, pc_hessian_product_scratch, product_len,
+};
+use fb_mrpt::nevpt2::hessian_tangents::{tangents, tangents_scratch};
+use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
+use fb_recipes::congruence;
+
+use crate::rotation::{self, Terms, read};
+use crate::seeded;
+use crate::state::State;
+use crate::transform::{Extents, one_index, one_index_adjoint, one_index_adjoint_symmetric};
+use crate::walk::{self, Rows, Source};
+
+const GPU0: usize = 0;
+
+/// How the directions are taken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Width {
+    /// Every coordinate's Ḃ and product held, as `nevpt2_hessian_response`.
+    Today,
+    /// So many directions a batch.
+    Batch(usize),
+}
+
+/// The seconds of each stage, to the device's end.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Seconds {
+    /// The first walk, with the tangents on it.
+    pub tangents: f64,
+    /// Ḃ_J from W_J, and X(t_J).
+    pub form: f64,
+    pub product: f64,
+    /// The gemms over the small stacks, and O*_B.
+    pub pairing: f64,
+    /// The walks that pair.
+    pub walks: f64,
+    pub rotation: f64,
+}
+
+impl Seconds {
+    #[must_use]
+    pub fn total(&self) -> f64 {
+        self.tangents + self.form + self.product + self.pairing + self.walks + self.rotation
+    }
+}
+
+/// What a run leaves on the host.
+#[derive(Clone)]
+pub struct Made {
+    /// The product's part and the rotation terms', `k × k` column-major.
+    pub hvp: Vec<f64>,
+    pub rotation: Terms,
+    pub seconds: Seconds,
+    /// Device bytes held through the stages, and the region they take in
+    /// turn; pinned bytes and the walks' heap slabs.
+    pub held: u64,
+    pub scratch: u64,
+    pub host: u64,
+    pub walks: usize,
+    pub adjoints: usize,
+    /// The largest difference of O*_B by its symmetric form, relative to
+    /// its largest element; 0 for today's.
+    pub asymmetry: f64,
+}
+
+/// The operands on gpu0 through every stage.
+struct Point<T> {
+    c: T,
+    h_mo: T,
+    b_mo: T,
+    vector: T,
+    zc: T,
+    h_bar: T,
+    lambda: T,
+    m1: T,
+    q_t: T,
+    lambda_o: T,
+    lambda_c: T,
+}
+
+/// The coordinates' stacks, k columns each.
+struct Stacks<T> {
+    h_dot: T,
+    kappa: T,
+    kappa_nr: T,
+    c_dot: T,
+    lambda_q: T,
+    /// T = τ + κ and X(t), a batch's alone.
+    t: T,
+    x_t: T,
+}
+
+struct Spans {
+    strings: StringSpans,
+    sigma: SigmaSpans,
+    point: Point<Span<f64>>,
+    stacks: Stacks<Span<f64>>,
+    walk: derivative::Spans,
+    /// Ḃ (and the next W in its place) and the products, a width's.
+    b_dot: Span<f64>,
+    products: Span<f64>,
+    pairing: Span<f64>,
+    info: Span<i32>,
+    work: Span<f64>,
+    io: Span<f64>,
+    end: Span<f64>,
+    h_info: Span<i32>,
+    h_work: Span<f64>,
+    lwork: usize,
+    /// Device bytes before `work`, and its own; pinned.
+    bytes: [usize; 3],
+}
+
+/// The lengths the stages index by.
+#[derive(Clone, Copy)]
+struct Lens {
+    n: usize,
+    m2: usize,
+    bq: usize,
+    x: usize,
+    k: usize,
+    dim: usize,
+    count: usize,
+    e: Extents,
+    width: usize,
+    today: bool,
+}
+
+impl Lens {
+    fn new(s: &State, width: Width) -> Result<Lens> {
+        let (m, q, k) = (s.f.n_mo(), s.fit.dims.n_aux, s.q.k());
+        let count = Pairs::new(m, s.f.counts.core, s.f.counts.act)?.count();
+        Ok(Lens {
+            n: s.fit.dims.n_ao,
+            m2: m * m,
+            bq: q * m * m,
+            x: s.n_x(),
+            k,
+            dim: s.vector.len(),
+            count,
+            e: Extents::new(m, q),
+            width: match width {
+                Width::Today => k,
+                Width::Batch(b) => b.min(k),
+            },
+            today: width == Width::Today,
+        })
+    }
+}
+
+fn layout(s: &State, width: Width, lwork: usize) -> Result<(Spans, Layout, Layout)> {
+    let l = Lens::new(s, width)?;
+    let (mut device, mut pinned) = (Layout::new(), Layout::new());
+    let (f, q) = (&s.f, l.e.q);
+    let strings = StringSpans::new(&mut device, &mut pinned, &s.sets, true);
+    let sigma = SigmaSpans::new(&mut device, &s.sets.0, &s.sets.1)?;
+    let orbitals = (l.e.m, f.counts.core, f.counts.act);
+    let walk = derivative::Spans::new(
+        (&mut device, &mut pinned),
+        &s.fit.dims,
+        &sigma,
+        orbitals,
+        (1, 1),
+    );
+    let mut dev = |len: usize| device.span::<f64>(len);
+    let point = Point {
+        c: dev(l.n * l.e.m),
+        h_mo: dev(l.m2),
+        b_mo: dev(l.bq),
+        vector: dev(l.dim),
+        zc: dev(l.m2),
+        h_bar: dev(l.m2),
+        lambda: dev(l.bq),
+        m1: dev(3 * q * q),
+        q_t: dev(l.x * l.k),
+        lambda_o: dev(l.x * l.count),
+        lambda_c: dev(l.x * l.dim),
+    };
+    let own = if l.today { 0 } else { l.k * l.m2 };
+    let stacks = Stacks {
+        h_dot: dev(l.k * l.m2),
+        kappa: dev(l.k * l.m2),
+        kappa_nr: dev(l.k * l.m2),
+        c_dot: dev(l.k * l.dim),
+        lambda_q: dev(l.k * l.count),
+        t: dev(own),
+        x_t: dev(own),
+    };
+    let b_dot = dev(l.width * l.bq);
+    let products = dev(l.width * product_len(f, l.dim));
+    let pairing = dev(l.k * l.k);
+    let info = device.span(1);
+    let held = device.bytes();
+
+    let run = walk::scratch_len(l.e.m, q);
+    let (tangent, tangent_host) = tangents_scratch(f, l.dim, 3)?;
+    let product = pc_hessian_product_scratch(f, &sigma, l.width, (Batch::Budget, lwork))?;
+    let (rotation, rotation_host) = match l.today {
+        true => rotation_scratch(f, l.k),
+        false => (rotation::scratch_len(l.e, l.k), l.k * l.k),
+    };
+    let most = [
+        run + 3 * (2 * l.m2 + l.bq) + tangent,
+        product.0,
+        run + 3 * l.width,
+        (l.width + 1) * l.m2,
+        rotation,
+        l.n * l.n + l.n * l.e.m,
+    ];
+    let work = device.span(most.into_iter().max().unwrap_or(0));
+    let io = [l.bq, l.x * l.count, l.x * l.dim, 3 * q * q, l.x * l.k];
+    let io = pinned.span(io.into_iter().max().unwrap_or(0));
+    let ends = [tangent_host, product.1, rotation_host, l.width * l.m2];
+    let end = pinned.span(ends.into_iter().max().unwrap_or(0));
+    let (h_info, h_work) = (pinned.span(1), pinned.span(product.2));
+    let bytes = [held, device.bytes() - held, pinned.bytes()];
+    let spans = Spans {
+        strings,
+        sigma,
+        point,
+        stacks,
+        walk,
+        b_dot,
+        products,
+        pairing,
+        info,
+        work,
+        io,
+        end,
+        h_info,
+        h_work,
+        lwork,
+        bytes,
+    };
+    Ok((spans, device, pinned))
+}
+
+/// The step's output: its plan's spans until it runs, then what it made.
+pub struct Output {
+    spans: Option<Spans>,
+    pool: HeldPool,
+    pool_bytes: u64,
+    made: Option<Made>,
+}
+
+/// The plan's bus: the manager and the step.
+struct Parts {
+    ledger: Ledger,
+    locks: Arc<Locks>,
+    shared: Shared,
+    eri: Slot<Eri>,
+    product: Slot<Output>,
+}
+
+/// What the plan's setup filled.
+struct Shared {
+    state: Arc<State>,
+    width: Width,
+    /// The bus's own, for the solver's size query.
+    locks: Arc<Locks>,
+}
+
+impl Bus for Parts {
+    type Shared = Shared;
+    fn shared(&self) -> &Self::Shared {
+        &self.shared
+    }
+    fn ledger(&self) -> &Ledger {
+        &self.ledger
+    }
+    fn locks(&self) -> &Locks {
+        &self.locks
+    }
+}
+
+impl EriBus for Parts {
+    fn fit(shared: &Self::Shared) -> &Fit {
+        &shared.state.fit
+    }
+    fn eri(&self) -> &Slot<Eri> {
+        &self.eri
+    }
+}
+
+/// The directions' step.
+#[derive(Clone, Copy)]
+struct DirectionsStep;
+
+/// The carved tenants, and what the stages count.
+struct Body<'a, 'g, 'h> {
+    s: &'a State,
+    l: Lens,
+    held: &'h mut Held<'g>,
+    source: Source<'a>,
+    strings: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
+    point: &'a Point<DeviceScratch<'a, f64>>,
+    stacks: Stacks<DeviceScratch<'a, f64>>,
+    walk: derivative::Tenants<'a>,
+    sigma: Sigma<'a>,
+    b_dot: DeviceScratch<'a, f64>,
+    products: DeviceScratch<'a, f64>,
+    pairing: DeviceScratch<'a, f64>,
+    info: DeviceScratch<'a, i32>,
+    work: DeviceScratch<'a, f64>,
+    end: Option<PinnedScratch<'a, f64>>,
+    h_info: Option<PinnedScratch<'a, i32>>,
+    h_work: PinnedScratch<'a, f64>,
+    pool: &'a HeldPool,
+    lwork: usize,
+    seconds: Seconds,
+    walks: usize,
+    adjoints: usize,
+    asymmetry: f64,
+}
+
+fn whole<D: DeviceSlice<f64>>(d: &D) -> Part<'_, f64> {
+    part(d, 0, d.len())
+}
+
+fn up(
+    gpu: &GpuResources,
+    from: &[f64],
+    to: &mut impl DeviceSliceMut<f64>,
+    io: &mut Option<PinnedScratch<'_, f64>>,
+) -> Status {
+    let mut end = io.take().expect("the host end is home");
+    end[..from.len()].copy_from_slice(from);
+    *io = Some(turn_read!(
+        gpu.stream().upload(&mut part_mut(to, 0, from.len()), end)?
+    )?);
+    Ok(())
+}
+
+impl Body<'_, '_, '_> {
+    /// The seconds since `start`, to the device's end.
+    fn lap(&mut self, start: Instant) -> Result<f64> {
+        self.held.gpu(GPU0).stream().sync()?;
+        Ok(start.elapsed().as_secs_f64())
+    }
+
+    fn rows(&self) -> Rows<'_> {
+        Rows {
+            q_t: whole(&self.point.q_t),
+            n_x: self.l.x,
+        }
+    }
+
+    /// The first walk: `tangents` an atom at a time, ḣ, κ and T into their
+    /// stacks, and into the slab today's every Ḃ or the first batch's W.
+    fn tangents(&mut self) -> Status {
+        let l = self.l;
+        let gpu = self.held.gpu(GPU0);
+        let st = &mut self.stacks;
+        for stack in [
+            &mut st.h_dot,
+            &mut st.kappa,
+            &mut st.c_dot,
+            &mut st.lambda_q,
+            &mut st.t,
+            &mut self.b_dot,
+        ] {
+            if stack.len() > 0 {
+                gpu.stream().zero(stack)?;
+            }
+        }
+        let p = self.point;
+        let q_t = whole(&p.q_t);
+        let rows = Rows { q_t, n_x: l.x };
+        let first = rows.of(0..l.width);
+        let run_len = walk::scratch_len(l.e.m, l.e.q);
+        for atom in 0..self.s.n_atom {
+            let (mut run, mut rest) = split_at_mut(&mut self.work, run_len);
+            self.source
+                .atom(self.held, &mut self.walk, atom, &mut run)?;
+            let (h_x, tau, w) = (
+                part(&run, 0, 3 * l.m2),
+                part(&run, 3 * l.m2, 3 * l.m2),
+                part(&run, 6 * l.m2, 3 * l.bq),
+            );
+            let (mut h_c, mut rest) = split_at_mut(&mut rest, 3 * l.m2);
+            let (mut b_c, mut rest) = split_at_mut(&mut rest, 3 * l.bq);
+            let (mut k_c, mut scratch) = split_at_mut(&mut rest, 3 * l.m2);
+            let gpu = self.held.gpu(GPU0);
+            let at = 3 * atom;
+            let found = tangents(
+                gpu,
+                &self.s.f,
+                (whole(&p.h_mo), whole(&p.b_mo)),
+                self.strings,
+                &p.vector,
+                (h_x, tau, w),
+                (
+                    part(&p.lambda_o, at * l.count, 3 * l.count),
+                    part(&p.lambda_c, at * l.dim, 3 * l.dim),
+                ),
+                (at, true),
+                (&mut h_c, &mut b_c, &mut k_c),
+                &mut self.end,
+                &mut scratch,
+            )?;
+            if !found.degenerate.is_empty() {
+                return Err(Error::numerical("a degenerate inactive pair: #7909's"));
+            }
+            let st = &mut self.stacks;
+            let add = |from: Part<'_, f64>, rows: usize, to: &mut DeviceScratch<'_, f64>| {
+                accumulate(gpu, (q_t, l.x), (at, 3), (from, rows), to)
+            };
+            add(whole(&h_c), l.m2, &mut st.h_dot)?;
+            add(whole(&k_c), l.m2, &mut st.kappa)?;
+            if l.today {
+                add(whole(&b_c), l.bq, &mut self.b_dot)?;
+            } else {
+                add(tau, l.m2, &mut st.t)?;
+                add(whole(&k_c), l.m2, &mut st.t)?;
+                accumulate(gpu, (first, l.x), (at, 3), (w, l.bq), &mut self.b_dot)?;
+            }
+        }
+        // ċ and κ_nr, the CP columns in the coordinates.
+        let pairs = Pairs::new(l.e.m, self.s.f.counts.core, self.s.f.counts.act)?;
+        let gpu = self.held.gpu(GPU0);
+        let st = &mut self.stacks;
+        for (from, rows, to) in [
+            (&p.lambda_c, l.dim, &mut st.c_dot),
+            (&p.lambda_o, l.count, &mut st.lambda_q),
+        ] {
+            accumulate(gpu, (q_t, l.x), (0, l.x), (whole(from), rows), to)?;
+        }
+        for i in 0..l.k {
+            pairs.unpack(
+                gpu,
+                &part(&st.lambda_q, i * l.count, l.count),
+                &mut part_mut(&mut st.kappa_nr, i * l.m2, l.m2),
+            )?;
+        }
+        self.walks += 1;
+        Ok(())
+    }
+
+    /// Ḃ_J = W_J + O(B, T_J) in the slab, and X(t_J) from it. A cubic's
+    /// kept copy of Ḃ_J goes down to its host stack here.
+    fn form(&mut self, j: &Range<usize>) -> Status {
+        let l = self.l;
+        let gpu = self.held.gpu(GPU0);
+        let (p, st) = (self.point, &mut self.stacks);
+        let at = rotation_point(p);
+        for (to, i) in j.clone().enumerate() {
+            let t = part(&st.t, i * l.m2, l.m2);
+            let mut b_i = part_mut(&mut self.b_dot, to * l.bq, l.bq);
+            one_index(gpu, l.e, &at.b_mo, &t, &mut b_i)?;
+            rotation::x_of(
+                gpu,
+                l.e,
+                &at,
+                (&part(&st.h_dot, i * l.m2, l.m2), &whole(&b_i)),
+                &mut part_mut(&mut st.x_t, i * l.m2, l.m2),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// PC's product along the coordinates J, whose Ḃ the slab holds.
+    fn product(&mut self, j: &Range<usize>) -> Status {
+        let (l, b) = (self.l, j.len());
+        let (p, st) = (self.point, &self.stacks);
+        let len = b * product_len(&self.s.f, l.dim);
+        pc_hessian_product(
+            self.held.gpu(GPU0),
+            &self.s.f,
+            (whole(&p.h_mo), whole(&p.b_mo)),
+            (&mut self.sigma, self.strings),
+            whole(&p.vector),
+            whole(&p.zc),
+            (Batch::Budget, self.s.floor, self.lwork),
+            (
+                part(&st.h_dot, j.start * l.m2, b * l.m2),
+                part(&self.b_dot, 0, b * l.bq),
+                part(&st.c_dot, j.start * l.dim, b * l.dim),
+            ),
+            &mut part_mut(&mut self.products, 0, len),
+            (
+                &mut self.end,
+                &mut self.h_info,
+                &mut self.h_work[..],
+                self.pool,
+            ),
+            &mut self.work,
+            &mut self.info,
+        )?;
+        self.adjoints += 1;
+        Ok(())
+    }
+
+    /// Column J of ⟨ḣ, ḣ̄_J⟩ + ⟨ċ, ẏ_J⟩, with ⟨T, O*_B(Λ̇_J)⟩, or today's
+    /// ⟨Ḃ, Λ̇_J⟩ over the whole stack.
+    fn pair(&mut self, j: &Range<usize>) -> Status {
+        let (l, b) = (self.l, j.len());
+        let gpu = self.held.gpu(GPU0);
+        let (p, st) = (self.point, &self.stacks);
+        let narrow = |n: usize| i32::try_from(n).expect("a 32-bit extent");
+        let column = &mut part_mut(&mut self.pairing, j.start * l.k, b * l.k);
+        let mut gram = |stack: Part<'_, f64>, field: Part<'_, f64>, rows: usize, beta: f64| {
+            let (ki, ri) = (narrow(l.k), narrow(rows));
+            gpu.gemm(
+                OP_T,
+                OP_N,
+                ki,
+                narrow(b),
+                ri,
+                1.0,
+                &stack,
+                ri,
+                &field,
+                ri,
+                beta,
+                column,
+                ki,
+            )
+        };
+        let lambda = part(&self.products, b * l.m2, b * l.bq);
+        let y = part(&self.products, b * (l.m2 + l.bq), b * l.dim);
+        gram(
+            whole(&st.h_dot),
+            part(&self.products, 0, b * l.m2),
+            l.m2,
+            0.0,
+        )?;
+        gram(whole(&st.c_dot), y, l.dim, 1.0)?;
+        if l.today {
+            return gram(whole(&self.b_dot), lambda, l.bq, 1.0);
+        }
+        let b_mo = whole(&p.b_mo);
+        let (mut adjoint, mut other) = split_at_mut(&mut self.work, b * l.m2);
+        for i in 0..b {
+            let lambda = part(&lambda, i * l.bq, l.bq);
+            let out = &mut part_mut(&mut adjoint, i * l.m2, l.m2);
+            one_index_adjoint(gpu, l.e, &b_mo, &lambda, out)?;
+        }
+        gram(whole(&st.t), whole(&adjoint), l.m2, 1.0)?;
+        if j.start == 0 {
+            // How far Λ̇'s first slab is from symmetric, once.
+            let mut other = part_mut(&mut other, 0, l.m2);
+            one_index_adjoint_symmetric(gpu, l.e, &b_mo, &part(&lambda, 0, l.bq), &mut other)?;
+            let full = read(gpu, &part(&adjoint, 0, l.m2), &mut self.end)?;
+            let half = read(gpu, &other, &mut self.end)?;
+            self.asymmetry = crate::relative(&half, &full);
+        }
+        Ok(())
+    }
+
+    /// The walk that pairs batch J and leaves the next batch's W in the slab.
+    fn pass(&mut self, j: &Range<usize>, next: Option<Range<usize>>) -> Status {
+        let (l, b) = (self.l, j.len());
+        let q = Rows {
+            q_t: whole(&self.point.q_t),
+            n_x: l.x,
+        };
+        let lambda = part(&self.products, b * l.m2, b * l.bq);
+        let mut column = part_mut(&mut self.pairing, j.start * l.k, b * l.k);
+        let mut slab = part_mut(
+            &mut self.b_dot,
+            0,
+            next.as_ref().map_or(0, |n| n.len() * l.bq),
+        );
+        self.source.pass(
+            self.held,
+            &mut self.walk,
+            q,
+            (lambda, &mut column),
+            next.map(|n| (n, &mut slab)),
+            &mut self.work,
+        )?;
+        self.walks += 1;
+        Ok(())
+    }
+
+    fn rotation(&mut self) -> Result<Terms> {
+        let (l, p, st) = (self.l, self.point, &mut self.stacks);
+        let gpu = self.held.gpu(GPU0);
+        let at = rotation_point(p);
+        if !l.today {
+            return rotation::rows(
+                gpu,
+                l.e,
+                &at,
+                (&mut st.x_t, whole(&st.kappa), whole(&st.kappa_nr)),
+                &mut self.end,
+                &mut self.work,
+            );
+        }
+        let got = rotation_terms(
+            gpu,
+            &self.s.f,
+            (at.h_mo, at.b_mo),
+            (at.h_bar, at.lambda),
+            (
+                whole(&st.h_dot),
+                whole(&self.b_dot),
+                whole(&st.kappa),
+                whole(&st.kappa_nr),
+            ),
+            &mut self.end,
+            &mut self.work,
+        )?;
+        Ok(Terms {
+            tau: got.tau,
+            kappa: got.kappa,
+            kappa_oo: got.kappa_oo,
+        })
+    }
+
+    /// Every stage, then the parts.
+    fn run(&mut self) -> Result<(Vec<f64>, Terms)> {
+        debug_assert_eq!(self.rows().k(), self.l.k);
+        let start = Instant::now();
+        self.tangents()?;
+        self.seconds.tangents = self.lap(start)?;
+        let batches: Vec<Range<usize>> = chunk_ranges(0..self.l.k, self.l.width).collect();
+        for (at, j) in batches.iter().enumerate() {
+            if !self.l.today {
+                let start = Instant::now();
+                self.form(j)?;
+                self.seconds.form += self.lap(start)?;
+            }
+            let start = Instant::now();
+            self.product(j)?;
+            self.seconds.product += self.lap(start)?;
+            let start = Instant::now();
+            self.pair(j)?;
+            self.seconds.pairing += self.lap(start)?;
+            if !self.l.today {
+                let start = Instant::now();
+                self.pass(j, batches.get(at + 1).cloned())?;
+                self.seconds.walks += self.lap(start)?;
+            }
+        }
+        let start = Instant::now();
+        let terms = self.rotation()?;
+        self.seconds.rotation = self.lap(start)?;
+        let hvp = read(self.held.gpu(GPU0), &self.pairing, &mut self.end)?;
+        Ok((hvp, terms))
+    }
+}
+
+fn rotation_point<'s>(p: &'s Point<DeviceScratch<'_, f64>>) -> rotation::Point<'s> {
+    rotation::Point {
+        h_mo: whole(&p.h_mo),
+        b_mo: whole(&p.b_mo),
+        h_bar: whole(&p.h_bar),
+        lambda: whole(&p.lambda),
+    }
+}
+
+impl Step<Parts> for DirectionsStep {
+    const NAME: &'static str = "directions";
+    type Output = Output;
+    type Reads = (EriStep,);
+    type Request = ();
+
+    fn slot(bus: &Parts) -> &Slot<Output> {
+        &bus.product
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, Parts, Self>) {
+        let s = &shared.state;
+        let (d, aux, m) = (&s.fit.dims, &s.fit.aux, s.f.n_mo());
+        let calls = [
+            derivative::least(d, aux, (m, s.f.counts.core, s.f.counts.act)),
+            EriManager::transform_derivative_least(d, aux, (m, m)),
+            EriManager::transform_least(d, (m, m)),
+        ];
+        let most = (calls.into_iter()).fold((0, 0), |l, c| (l.0.max(c.0), l.1.max(c.1)));
+        on.bytes(EriStep, most.0, most.1);
+    }
+
+    fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Output> {
+        let _lowerings = Lowerings::scope();
+        let s = &shared.state;
+        let a = s.f.counts.act;
+        let lwork = syevd_lwork(1..=a.pow(3).max(2 * a * a), |n| {
+            shared.locks.query(budget, GPU0, |gpu| gpu.syevd_lwork(n))
+        })?;
+        let (spans, device, pinned) = layout(s, shared.width, lwork)?;
+        budget.scratch(GPU0, Kind::Device, device.bytes());
+        budget.scratch(GPU0, Kind::Pinned, pinned.bytes());
+        budget.locks(
+            std::iter::once(LockId::Manager(ManagerId::Eri))
+                .chain((0..budget.gpus()).map(LockId::Gpu)),
+        );
+        let lens: Vec<usize> = pc_hessian_product_pool(&s.f.counts, 1).collect();
+        let slabs = lens.iter().map(|&len| budget.heap(len)).collect();
+        Ok(Output {
+            spans: Some(spans),
+            pool: HeldPool::new(slabs),
+            pool_bytes: 8 * lens.iter().sum::<usize>() as u64,
+            made: None,
+        })
+    }
+
+    fn compute(
+        out: &mut Output,
+        view: &View<'_, Parts, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        lease: &Lease<'_>,
+    ) -> Status {
+        let _lowerings = Lowerings::scope();
+        let shared = view.shared();
+        let s = &*shared.state;
+        let l = Lens::new(s, shared.width)?;
+        let eri = view.read(EriStep);
+        let spans = out.spans.take().expect("laid out once");
+        let dev = |span: Span<f64>| lease.device(GPU0, span);
+        let (alpha, beta) = (spans.strings).carve(held.gpu(GPU0).stream(), &s.sets, lease)?;
+        let strings = (&alpha, beta.as_ref().unwrap_or(&alpha));
+        let p = spans.point;
+        let mut point = Point {
+            c: dev(p.c),
+            h_mo: dev(p.h_mo),
+            b_mo: dev(p.b_mo),
+            vector: dev(p.vector),
+            zc: dev(p.zc),
+            h_bar: dev(p.h_bar),
+            lambda: dev(p.lambda),
+            m1: dev(p.m1),
+            q_t: dev(p.q_t),
+            lambda_o: dev(p.lambda_o),
+            lambda_c: dev(p.lambda_c),
+        };
+        let mut work = dev(spans.work);
+        let mut io = Some(lease.pinned(GPU0, spans.io));
+        {
+            let gpu = held.gpu(GPU0);
+            for (from, to) in [
+                (&s.c[..], &mut point.c),
+                (&s.vector, &mut point.vector),
+                (&s.zc, &mut point.zc),
+                (&s.h_bar, &mut point.h_bar),
+                (&s.lambda, &mut point.lambda),
+                (&s.m1, &mut point.m1),
+                (s.q.rows(), &mut point.q_t),
+                (&s.lambda_o, &mut point.lambda_o),
+                (&s.lambda_c, &mut point.lambda_c),
+            ] {
+                if from.len() != to.len() {
+                    return Err(Error::numerical(format!(
+                        "an operand of {} doubles, not {}",
+                        from.len(),
+                        to.len()
+                    )));
+                }
+                up(gpu, from, to, &mut io)?;
+            }
+            let (mut h, mut half) = split_at_mut(&mut work, l.n * l.n);
+            up(gpu, &s.h, &mut h, &mut io)?;
+            let (n, m) = (l.n, l.e.m);
+            congruence(
+                gpu,
+                (m, n, n, m),
+                (OP_T, &point.c),
+                &h,
+                (OP_N, &point.c),
+                (1.0, 0.0),
+                &mut half,
+                &mut point.h_mo,
+            )?;
+        }
+        let mut slab = io.take().expect("the host end is home");
+        let c = (whole(&point.c), l.e.m);
+        eri.manager.transform(
+            &s.fit.dims,
+            &s.fit.basis,
+            held,
+            c,
+            c,
+            (None, &mut slab[..l.bq]),
+        )?;
+        let b_mo = &mut part_mut(&mut point.b_mo, 0, l.bq);
+        turn_read!(held.gpu(GPU0).stream().upload(b_mo, slab)?)?;
+        let st = spans.stacks;
+        let mut body = Body {
+            s,
+            l,
+            held,
+            source: Source {
+                manager: &eri.manager,
+                dims: &s.fit.dims,
+                basis: &s.fit.basis,
+                aux: &s.fit.aux,
+                ao: (&s.s_x, &s.h_x),
+                m1: whole(&point.m1),
+                c: whole(&point.c),
+                n_mo: l.e.m,
+                n_atom: s.n_atom,
+            },
+            strings,
+            point: &point,
+            stacks: Stacks {
+                h_dot: dev(st.h_dot),
+                kappa: dev(st.kappa),
+                kappa_nr: dev(st.kappa_nr),
+                c_dot: dev(st.c_dot),
+                lambda_q: dev(st.lambda_q),
+                t: dev(st.t),
+                x_t: dev(st.x_t),
+            },
+            walk: spans.walk.carve(lease),
+            sigma: spans.sigma.carve(lease, GPU0),
+            b_dot: dev(spans.b_dot),
+            products: dev(spans.products),
+            pairing: dev(spans.pairing),
+            info: lease.device(GPU0, spans.info),
+            work,
+            end: Some(lease.pinned(GPU0, spans.end)),
+            h_info: Some(lease.pinned(GPU0, spans.h_info)),
+            h_work: lease.pinned(GPU0, spans.h_work),
+            pool: &out.pool,
+            lwork: spans.lwork,
+            seconds: Seconds::default(),
+            walks: 0,
+            adjoints: 0,
+            asymmetry: 0.0,
+        };
+        let (hvp, rotation) = body.run()?;
+        let [held, scratch, pinned] = spans.bytes.map(|b| b as u64);
+        out.made = Some(Made {
+            hvp,
+            rotation,
+            seconds: body.seconds,
+            held,
+            scratch,
+            host: pinned + out.pool_bytes,
+            walks: body.walks,
+            adjoints: body.adjoints,
+            asymmetry: body.asymmetry,
+        });
+        Ok(())
+    }
+
+    fn load(
+        _: &mut Output,
+        _: &View<'_, Parts, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("a prototype's bus loads no step")
+    }
+
+    fn write(
+        _: &Output,
+        _: &View<'_, Parts, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// The parts of `state` at `width`, in a plan and a ledger of their own.
+///
+/// # Errors
+/// The caps', the plan's budget and its execution.
+pub fn make(state: &Arc<State>, width: Width) -> Result<Made> {
+    fb_core_gpu::check_library().map_err(Error::config)?;
+    let devices = [0];
+    let caps = Caps::read(&devices, &[None], None, Backing::Real)?;
+    let locks = Arc::new(Locks::new(&devices));
+    let bus = Arc::new(Parts {
+        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        locks: Arc::clone(&locks),
+        shared: Shared {
+            state: Arc::clone(state),
+            width,
+            locks,
+        },
+        eri: Slot::new(),
+        product: Slot::new(),
+    });
+    let mut dag = Dag::new();
+    dag.add(EriStep);
+    dag.add(DirectionsStep);
+    let plan: Plan<Parts> = dag.build(bus)?;
+    let executor = Executor::new(2);
+    plan.budget(&executor)?;
+    plan.execute(&executor)?;
+    let made = plan.output(DirectionsStep).made.clone();
+    made.ok_or_else(|| Error::numerical("the step made nothing"))
+}
+
+/// [`one_index_adjoint`] against [`one_index`] at a seeded B, each B_Q
+/// symmetric, Λ and t, over `m` orbitals and `q` aux functions: |⟨O*_B(Λ),
+/// t⟩ − ⟨Λ, O(B, t)⟩| over |Λ| |B| |t|.
+///
+/// # Errors
+/// A gemm's or a copy's.
+pub fn dot_product(m: usize, q: usize) -> Result<f64> {
+    let caps = Caps::read(&[0], &[None], None, Backing::Real)?;
+    let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
+    let locks = Locks::new(&[0]);
+    let budget = ledger.budget("dot product");
+    let (e, m2, bq) = (Extents::new(m, q), m * m, q * m * m);
+    let mut b = seeded(1, bq);
+    for p in 0..m {
+        for r in 0..p {
+            for l in 0..q {
+                b[(p * m + r) * q + l] = b[(r * m + p) * q + l];
+            }
+        }
+    }
+    let (lambda, t) = (seeded(2, bq), seeded(3, m2));
+    locks.query(&budget, 0, |gpu| {
+        let on = |from: &[f64]| -> Result<DeviceBuf<f64>> {
+            let mut end = budget.pinned(0, from.len());
+            end.copy_from_slice(from);
+            let mut to = budget.device(0, from.len());
+            turn_read!(gpu.stream().upload(&mut to, end)?)?;
+            Ok(to)
+        };
+        let down = |from: &DeviceBuf<f64>| -> Result<Vec<f64>> {
+            let end = budget.pinned(0, from.len());
+            Ok(turn_read!(gpu.stream().download(end, from)?)?.to_vec())
+        };
+        let (b_d, lambda_d, t_d) = (on(&b)?, on(&lambda)?, on(&t)?);
+        let (mut forward, mut back) = (on(&vec![0.0; bq])?, on(&vec![0.0; m2])?);
+        one_index(gpu, e, &whole(&b_d), &t_d, &mut forward)?;
+        one_index_adjoint(gpu, e, &whole(&b_d), &whole(&lambda_d), &mut back)?;
+        let (forward, back) = (down(&forward)?, down(&back)?);
+        let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(x, y)| x * y).sum::<f64>();
+        let norm = |x: &[f64]| dot(x, x).sqrt();
+        let off = dot(&back, &t) - dot(&lambda, &forward);
+        println!(
+            "⟨O*_B(Λ), t⟩ = {:.15e}, ⟨Λ, O(B, t)⟩ = {:.15e}",
+            dot(&back, &t),
+            dot(&lambda, &forward)
+        );
+        Ok(off.abs() / (norm(&lambda) * norm(&b) * norm(&t)))
+    })
+}
