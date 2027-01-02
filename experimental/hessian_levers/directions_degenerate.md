@@ -13,9 +13,10 @@ and the part equals today's to 1e-13. The cost is one derivative walk for
 every b pairs, or none to a few when the pairs' columns ride in the product's
 own walks. At L-RSB the 987 GiB stack goes.
 
-**One result is not explained.** At a QD state and `pc_floor`'s default of
-1e-10 the part missed the 1e-10 bar, by up to 7.5 times. The new pairing is
-not the cause; "The default floor at a QD state" has what is known.
+**At `pc_floor`'s default, 1e-10, a QD state's part moves by up to 7.5e-10
+between two plans**, this prototype's or today's function's alike. Each plan
+builds B again, and one barely kept mode amplifies the rounding. On one B the
+two ways agree to 3.8e-16 there ("The default floor at a QD state").
 
 ## The algorithm
 
@@ -60,7 +61,7 @@ part's largest difference from today's, over its largest element. Its bar is
 floor of the test whose setup the issue names
 (`nevpt2_pc_qd_degenerate_weight_slot_device.rs`). "Today, again" is today's
 function a second time. The last three rows are a QD state at the default
-floor, and hold no bar. The bytes exclude the ERI manager's own.
+floor, and hold no bar. Each row builds its own B. The bytes exclude the ERI manager's own.
 
 | Case | Variant | Device held, MiB | Device scratch, MiB | Host, MiB | Counts | Seconds | Error |
 |---|---|---|---|---|---|---|---|
@@ -96,26 +97,53 @@ floor, and hold no bar. The bytes exclude the ERI manager's own.
 ## The default floor at a QD state
 
 The first run of this prototype (c306fdaed) took the QD state at `pc_floor`
-1e-10 and failed: 2.2e-10 at one pair a walk, and 9.8e-11, 3.5e-11 and 3.6e-11
-at two, three and four. The run above added the two controls, moved the
-barred QD case to 3e-7, and kept one width at 1e-10:
+1e-10 and missed the 1e-10 bar: 2.2e-10 at one pair a walk, and 9.8e-11,
+3.5e-11 and 3.6e-11 at two, three and four. The run above kept one width
+there, and missed by more: 7.5e-10. Every row of the table is a plan of its
+own, which builds its ERI manager and its B again, so the rows compare
+slightly different points. `--probe` takes that apart (57dc91f02, one run).
 
-| `pc_floor` | Today's against itself | One pair a walk | The pairing on one Λ̇ |
+**The scratch is not read stale.** One `qd_pc_hessian_product` was called
+again at fixed inputs, at each of the four pairs' π/4 points:
+
+| Three roots, floor 1e-10, the largest over the pairs | h̄̇ | Λ̇ | ẏ |
 |---|---|---|---|
-| 3e-7 | 8.5e-14 | 4.7e-14 | 8.4e-16 |
-| 1e-10 | 2.3e-11 | 7.5e-10 | 4.9e-16 |
+| (a) the scratch left as it was | 0 | 0 | 1.0e-15 |
+| (b) the scratch written with 1.0 | 0 | 0 | 5.0e-16 |
+| (c) the scratch written with NaN | 0 | 0 | 4.1e-16 |
+| (d) another plan's B, 1.5e-13 away | 3.9e-10 | 4.0e-10 | 3.0e-10 |
 
-- The difference is not in the pairing, so it is in what the product returns
-  from one call to the next. Both ways hand it the same inputs.
-- At 1e-10 the product is less reproducible than at 3e-7: today's own repeat
-  is 270 times worse.
-- That one repeat is still 30 times under the 7.5e-10, so ordinary run-to-run
-  noise of that size is **not shown**. The copy also reorders a
-  pair's readings and lets the walk write the product's scratch. A product
-  that read stale scratch would look the same; nothing here rules that out.
+(b) and (c) write the product's device scratch, its output, both pinned ends,
+the host work, the report's slabs and the solver's flag. The sigma's own
+device scratch was out of reach and is not covered.
 
-A port should settle this before it sets a bar at the default floor, by
-repeating one QD product at fixed inputs, with its scratch filled in between.
+**It is conditioning, in Sijr of root 1.** The smallest kept modes, over each
+metric's largest eigenvalue, are root 1's: Srs 6.39e-8, Sir 8.55e-8 and Sijr
+1.92e-7. Raising the floor past them one at a time, at the first pair:
+
+| Floor | What it cuts next | Another plan's B moves Λ̇ by |
+|---|---|---|
+| 1e-10 | nothing of these | 5.1e-11 |
+| 6.46e-8 | Srs, 6.39e-8 | 4.3e-11 |
+| 8.63e-8 | Sir, 8.55e-8 | 4.7e-11 |
+| 1.94e-7 | Sijr, 1.92e-7 | 6.3e-14 |
+
+- The Sijr mode alone carries the noise: cutting it lowers it 750 times.
+- **The numbers.** eps / 1.92e-7 is 1.2e-9, the size of the miss; eps / floor
+  is 2.2e-6, what a mode at the floor itself could give. B's 1.5e-13 comes
+  out as 4.0e-10 in the product, 2.7e3 times larger, well under the
+  1 / 1.92e-7 = 5.2e6 a solve could reach. A small mode need not amplify:
+  Srs's, three times smaller, does not show.
+- One root has no such mode: its smallest is 7.76e-5, and another plan's B
+  moves the product by at most 2.0e-13.
+
+**What bar holds at 1e-10.**
+
+- **On one B, 1e-12.** In one plan the copy at one pair a walk differs from
+  today's by 3.8e-16, and today's from itself by 9.6e-17.
+- **Across two plans, not 1e-10.** The largest difference seen is 7.5e-10. A
+  port's test should compare on one B, or take a floor above the mode, as
+  the 3e-7 case does.
 
 ## At L-RSB, on paper
 
@@ -176,4 +204,6 @@ molecule with a real degenerate pair, and HIP.
 (cd experimental/hessian_levers && cargo build --locked --release --bin directions_degenerate)
 bash -c '. devtools/lib.sh && with_gpu_card cuda \
   experimental/hessian_levers/target/release/directions_degenerate'
+bash -c '. devtools/lib.sh && with_gpu_card cuda \
+  experimental/hessian_levers/target/release/directions_degenerate --probe'
 ```
