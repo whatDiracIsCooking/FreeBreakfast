@@ -6,7 +6,7 @@ use std::ops::DerefMut;
 
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, HostSliceMut, OP_N, OP_T, part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, OP_N, OP_T, part, part_mut, split_at_mut,
 };
 
 use super::{Carved, Ends, Line};
@@ -556,6 +556,13 @@ impl<X: DeviceSlice<f64>, Y: DeviceSlice<f64>, B: HeldField> Line<'_, '_, X, Y, 
 
     /// The multipliers' tangent, and one fixed walk at it over the base
     /// walk's matrices.
+    ///
+    /// Its seven tiles are the walks' own scratch, which no walk holds
+    /// between two, a seventh each and two within the host end. A tile of
+    /// `d²` would be three of Srsi's tuples at n_act = 3, and a run of
+    /// tuples is several round trips. The rungs' walks ran in the same
+    /// two, whose least are a walk's `7 d²` and S and K's `2 d²`, so a
+    /// tile is never under `d²`.
     #[track_caller]
     fn tangent_walk<H, I>(
         &self,
@@ -584,7 +591,8 @@ impl<X: DeviceSlice<f64>, Y: DeviceSlice<f64>, B: HeldField> Line<'_, '_, X, Y, 
         let at = self.at;
         let (ub, vb) = (at.ub, at.vb);
         let weights = self.weights;
-        let d2 = self.n.d * self.n.d;
+        let host_len = io.host.as_ref().map_or(0, HostSlice::len);
+        let tile = (cv.work.len() / 7).min(host_len / 2);
         let solved = Solved {
             class,
             counts,
@@ -593,7 +601,7 @@ impl<X: DeviceSlice<f64>, Y: DeviceSlice<f64>, B: HeldField> Line<'_, '_, X, Y, 
             k_dot: part(&cv.k_prime, 0, m * m),
             weight,
             bras: weights,
-            tile: d2,
+            tile,
         };
         let (core_bar, virt_bar) = multipliers_tangent(
             gpu,
@@ -601,7 +609,7 @@ impl<X: DeviceSlice<f64>, Y: DeviceSlice<f64>, B: HeldField> Line<'_, '_, X, Y, 
             &mut *slab,
             &mut cv.rm,
             &mut cv.rmd,
-            &mut cv.tiles,
+            &mut cv.work,
             io.host,
         )?;
         let tangent = Held {

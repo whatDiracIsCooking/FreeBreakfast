@@ -55,6 +55,7 @@ use crate::nevpt2::hessian_product::{
     pc_hessian_product_pool, pc_qd_walk_back, product_len, store_len,
 };
 use crate::nevpt2::pc_adjoint::{Held, HeldPool, Pooled, pc_effective_hamiltonian_adjoint_scratch};
+use crate::nevpt2::pc_hvp::host_end;
 use crate::nevpt2::pc_lift::LIFT_OVERLAP;
 use crate::nevpt2::qd_adjoint::{QdAdjoint, QdBuilt};
 use crate::nevpt2::qd_hvp::{
@@ -135,8 +136,16 @@ pub fn qd_pc_cubic_product_scratch(
     let (ld, lp) = pc_effective_hamiltonian_lifts_scratch(c, n_det, roots, lwork)?;
     let (sd, sp) = pc_effective_hamiltonian_second_scratch(c, roots, batch, lwork, 0)?;
     let (wd, wp) = (ad.max(hd).max(ld), ap.max(hp).max(lp));
-    let (device, pinned, work) = qd_line_scratch(f, sigma, roots, wd, wp, sd, sp)?;
-    Ok((roots * store_len(c, roots) + device, pinned, work))
+    let stage = |device, host| qd_line_scratch(f, sigma, roots, device, host, sd, sp);
+    let (device, pinned, work) = stage(wd, wp)?;
+    let end = host_end(
+        c,
+        batch,
+        device,
+        |walks| Ok(stage(walks, 0)?.0),
+        |batch| pc_effective_hamiltonian_hvp_scratch(c, roots, batch, lwork),
+    )?;
+    Ok((roots * store_len(c, roots) + device, pinned.max(end), work))
 }
 
 /// Returns the slabs, in doubles, of the [`HeldPool`]

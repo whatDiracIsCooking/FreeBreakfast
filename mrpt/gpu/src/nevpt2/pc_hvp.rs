@@ -54,6 +54,7 @@ mod algebra;
 mod body;
 mod energy;
 mod frame_turn;
+mod host_end;
 mod multipliers;
 mod rows;
 mod span;
@@ -66,6 +67,7 @@ pub(super) use energy::{ENTRY, laid};
 pub use energy::{
     Rotation, class_energy_hvp, class_energy_hvp_at, couplings_hvp_scratch, hvp_scratch,
 };
+pub(super) use host_end::host_end;
 #[cfg(test)]
 use multipliers::pair_closed;
 pub(super) use multipliers::{Pair, each_tuple};

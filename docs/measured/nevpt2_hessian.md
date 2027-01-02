@@ -153,3 +153,38 @@ cache is the whole of the step's heap rise past small scratch. With it,
 the rise is 0.97 MiB, 0.32 MiB of it from the `mem_budget` scratch
 queries and the rest from the product's walks. With its insert skipped it
 is 0.03 MiB, and `nevpt2_response`'s falls from 1.39 to 0.03 MiB.
+
+## The PC walks' host end and the multipliers' tiles (#7936)
+
+S2's PC-QD state (skew H₂CO cc-pVTZ, CAS(4,3), root 1 of 3, equal
+weights) on the RTX 3080, release, 2027-01-02. One process ran the
+product twice in one plan, on one B, over the same two directions: first
+at the sizes before #7936 (a host end of 37,446 doubles, a batch of one
+row's, and tiles of d²), then at those since (1,273,167 doubles, 9.71
+MiB, which hold every class whole, and tiles in the walks' scratch).
+`ket product` is the second-order walk of the ket, a direction:
+
+| | Before | Since |
+|---|---|---|
+| `ket product`, a direction | 12.84, 12.89 s | 0.81, 0.81 s |
+| Its syncs, a direction | 633,873 | 1,992 |
+| The product, two directions | 26.26 s | 1.86 s |
+
+The two products differ by 1.12e-11, 2.9e-12 of the largest element
+(3.816). The difference is in the CI part, whose own largest in that
+direction is 2.8e-2, so that part is off by 4.0e-10 of itself.
+
+The step's whole `product` scope over S2's 12 directions, one run each,
+is 2.92 s at one root and 12.76 s for the PC-QD state.
+
+The device plan does not move. The host end from the scratch queries
+alone, at one direction, in MiB:
+
+| | One root | PC-QD | Uniform |
+|---|---|---|---|
+| H₂CO cc-pVTZ, before; since | 0.29; 4.57 | 0.29; 9.71 | 0.68; 42.38 |
+| CAS(10,10), 34 core, 190 virtuals | 15.34; 62.84 | 15.34; 60.18 | 68.66; 68.66 |
+| L-RSB, CAS(12,12), 87 core, 431 virtuals, 2578 aux | 123.30; 123.30 | 123.30; 123.30 | 123.30; 123.30 |
+
+At L-RSB a batch of one row's end is past the 64 MiB cap and holds 4
+virtuals of Srsi, so only the tile moves there.
