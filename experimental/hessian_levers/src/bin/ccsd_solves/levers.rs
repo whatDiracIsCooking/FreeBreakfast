@@ -104,6 +104,47 @@ impl Input {
         }
         out
     }
+
+    /// The singlet particle-hole block over the active orbitals,
+    ///
+    /// ```text
+    /// M_ia,kc = (ε_a − ε_i) δ_ik δ_ac + 2 (ia|kc) − (ik|ac)
+    /// ```
+    ///
+    /// `o v × o v` and symmetric: A's singles block at t = 0, and on the
+    /// doubles as the matrix `R_ia,jb`, `M R + R M` is D's term with the
+    /// whole of its rings of the direct pairs.
+    pub fn particle_hole(&self) -> Vec<f64> {
+        let (q, f, o, v) = (self.cut.q, self.cut.f, self.cut.o, self.cut.v);
+        let [oo, _, vv] = &self.store;
+        let (n_oo, n_vv) = (oo.len() / q, vv.len() / q);
+        let b = Blocks::new(self);
+        // B_Q,ac, a row a pair (a, c).
+        let b_vv: Vec<f64> = (0..v * v * q)
+            .into_par_iter()
+            .map(|x| vv[(x % q) * n_vv + lower_index_of(x / q / v, x / q % v)])
+            .collect();
+        let b_oo: Vec<f64> = (0..o * o * q)
+            .map(|x| oo[(x % q) * n_oo + lower_index_of(f + x / q / o, f + x / q % o)])
+            .collect();
+        let mut out = vec![0.0; (o * v) * (o * v)];
+        out.par_chunks_mut(o * v).enumerate().for_each(|(ia, row)| {
+            let (i, a) = (ia / v, ia % v);
+            let left = &b.ov[ia * q..][..q];
+            for (kc, m) in row.iter_mut().enumerate() {
+                let (k, c) = (kc / v, kc % v);
+                *m = 2.0 * dot(left, &b.ov[kc * q..][..q])
+                    - dot(&b_oo[(i * o + k) * q..][..q], &b_vv[(a * v + c) * q..][..q]);
+            }
+            row[ia] += self.eps[f + o + a] - self.eps[f + i];
+        });
+        out
+    }
+}
+
+/// `lower_index` of a pair in either order.
+fn lower_index_of(p: usize, q: usize) -> usize {
+    lower_index(p.max(q), p.min(q))
 }
 
 /// The terms of A's diagonal a preconditioner takes beside D's.

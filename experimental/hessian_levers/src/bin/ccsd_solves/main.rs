@@ -7,7 +7,7 @@
 //! - `ccsd_solves solve <dir> <variants> <columns> [<donors>] [<save>]`
 //!   solves the columns (`all`, or a list) by each variant (a list): `today`,
 //!   `amplitudes::solve`; `copy`, the copied loop; or levers joined by `+`:
-//!   `gram`, `start`, `phi`, `coulomb`, `exchange`, `space<n>`. `<donors>` is
+//!   `gram`, `start`, `phi`, `coulomb`, `exchange`, `ring`, `space<n>`. `<donors>` is
 //!   an earlier run's `<save>`, `-` for none: a `start` then takes the
 //!   columns before its own that it holds as solved, and no column of this
 //!   run. `<save>` is where the last variant's t^x go, a row a column of
@@ -27,6 +27,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use fb_cc::ccsd::hessian::amplitudes::{self, Batch, Options};
+use fb_cc::ccsd::iteration::Cut;
 use fb_cc::eom::solve::{Context, Phases, Sigma, Work, tenants};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::max_abs;
@@ -38,7 +39,7 @@ use fb_core_gpu::flow::{
 use fb_hessian_levers::{Row, provenance, table};
 
 use crate::levers::{Diagonal, Donors, Input, read};
-use crate::solver::{Levers, Solved, Solver, spans};
+use crate::solver::{Levers, Preconditioner, Solved, Solver, spans};
 
 /// `[ccsd] diis_space`'s default, and the widest ring a variant takes.
 const SPACE: usize = 8;
@@ -47,6 +48,13 @@ const WIDEST: usize = 24;
 /// default.
 const TOLERANCE: f64 = 1e-9;
 const GRANT: u64 = 2 << 30;
+
+/// The solve's bytes: `SIGMA_MIB`, at least the solve's least, or [`GRANT`].
+fn grant(cut: &Cut) -> u64 {
+    (std::env::var("SIGMA_MIB").ok())
+        .and_then(|mib| mib.parse::<u64>().ok())
+        .map_or(GRANT, |mib| (mib << 20).max(amplitudes::least(cut, SPACE)))
+}
 
 /// A variant by its name.
 #[derive(Clone, Debug)]
@@ -68,7 +76,7 @@ impl Variant {
             levers: Levers {
                 scaled: false,
                 space: SPACE,
-                diagonal: false,
+                by: Preconditioner::D,
             },
         };
         for word in name.split('+').filter(|w| !["today", "copy"].contains(w)) {
@@ -77,6 +85,7 @@ impl Variant {
                 "start" => out.start = true,
                 "phi" => out.diagonal.phi = true,
                 "coulomb" => out.diagonal.coulomb = true,
+                "ring" => out.levers.by = Preconditioner::ParticleHole,
                 "exchange" => out.diagonal.exchange = true,
                 _ => {
                     out.levers.space = (word.strip_prefix("space"))
@@ -86,7 +95,9 @@ impl Variant {
                 }
             }
         }
-        out.levers.diagonal = out.diagonal != Diagonal::default();
+        if out.diagonal != Diagonal::default() {
+            out.levers.by = Preconditioner::Diagonal;
+        }
         Ok(out)
     }
 }
@@ -146,7 +157,7 @@ impl Step<Alone> for Solves {
 
     fn mem_budget(job: &Job, budget: &Budget<'_>) -> Result<Out> {
         let cut = &job.input.cut;
-        let phases = amplitudes::phases(cut, GRANT, SPACE)?;
+        let phases = amplitudes::phases(cut, grant(cut), SPACE)?;
         let mut l = amplitudes::layout(cut, &phases, SPACE);
         // Today's solve, then the copied loop's own tenants.
         let bytes = (
@@ -226,8 +237,10 @@ fn run(
     let mut sigma = Sigma::new(&ctx, on, zero, &mut out.work);
     sigma.start(held, &rings)?;
     println!(
-        "cut {cut:?}: held {}, {} of {} columns",
+        "cut {cut:?}: slabs held {}, ladder blocks of {}, right blocks of {}; {} of {} columns",
         phases.held,
+        phases.ladder.width(),
+        phases.right.width(),
         job.columns.len(),
         input.xi.len() / column
     );
@@ -237,11 +250,18 @@ fn run(
     let mut rows: Vec<Row> = Vec::new();
     let mut first: Option<Vec<f64>> = None;
     for variant in &job.variants {
-        if variant.levers.diagonal {
-            let clock = Instant::now();
-            solver.set_diagonal(held, &input.inverse(&variant.diagonal))?;
-            println!("the diagonal: {:.3} s", clock.elapsed().as_secs_f64());
+        let clock = Instant::now();
+        match variant.levers.by {
+            Preconditioner::D => {}
+            Preconditioner::Diagonal => {
+                solver.set_diagonal(held, &input.inverse(&variant.diagonal))?;
+            }
+            Preconditioner::ParticleHole => {
+                let least = solver.set_particle_hole(held, &input.particle_hole())?;
+                println!("M's least eigenvalue: {least:.4}");
+            }
         }
+        let setup = clock.elapsed().as_secs_f64();
         let mut donors = Donors::new(&d_inv);
         let mut all = vec![0.0; job.columns.len() * column];
         let (mut turns, mut sigmas, mut restarts, mut seconds) = (0, 0, 0, 0.0);
@@ -329,16 +349,15 @@ fn run(
                 .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
             most / max_abs(f)
         });
-        // The ring as wide as the variant's; the diagonal's column.
+        // The ring as wide as the variant's; the preconditioner's columns.
         let ring = (variant.levers.space * (2 * column + variant.levers.space)) as i64;
         let today = (SPACE * (2 * column + SPACE)) as i64;
-        let more = 8
-            * (ring - today
-                + if variant.levers.diagonal {
-                    column as i64
-                } else {
-                    0
-                });
+        let columns = match variant.levers.by {
+            Preconditioner::D => 0,
+            Preconditioner::Diagonal => 1,
+            Preconditioner::ParticleHole => 2,
+        };
+        let more = 8 * (ring - today + columns * column as i64);
         let kept = if variant.start {
             8 * donors.len() * column
         } else {
@@ -354,12 +373,12 @@ fn run(
                 ("turns", turns as f64),
                 ("restarts", restarts as f64),
             ],
-            seconds: seconds + guessing,
+            seconds: seconds + guessing + setup,
             error,
         });
         println!(
-            "{}: {:.2} sigmas a column; the starts {guessing:.3} s; worst |r/D| {by_d:.2e}, |r| \
-             {plain:.2e}; {met} under the tolerance\n",
+            "{}: {:.2} sigmas a column; the starts {guessing:.3} s, the preconditioner \
+             {setup:.3} s; worst |r/D| {by_d:.2e}, |r| {plain:.2e}; {met} under the tolerance\n",
             variant.name,
             sigmas as f64 / job.columns.len() as f64
         );
