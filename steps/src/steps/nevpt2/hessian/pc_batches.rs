@@ -20,7 +20,7 @@ use super::degenerate::{Recorded, reading_point, reading_run};
 use super::pc_qd::lift_refusal;
 use super::pc_uniform::least_steps;
 use super::product::{At, DegenerateTenants, Pc, Run};
-use super::tenants::{BATCH, down};
+use super::tenants::BATCH;
 use crate::steps::GPU0;
 
 /// What PC's product hands the step: Σ ⟨t_i, product(t_j)⟩, `k × k`
@@ -157,10 +157,7 @@ pub(super) fn pc_product<D: DeviceSliceMut<f64>>(
         pairs: pairs.len(),
     };
     let _walks = batches(held, at, on, run.again(), &mut products)?;
-    let end = on.io.take().expect("the copies' host end is home");
-    let end = down(held, end, &*on.paired, k * k)?;
-    let hvp = end[..k * k].to_vec();
-    *on.io = Some(end);
+    let hvp = on.pairing(held)?;
     let mut kept = [0.0; 8];
     for (kept, class) in kept
         .iter_mut()

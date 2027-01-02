@@ -174,10 +174,7 @@ pub(super) fn report(
     zeta_shares: Option<f64>,
 ) -> Report {
     let (pairs, defect, rounding) = match product {
-        Product::Sc(sc) => {
-            let one = sc.reports.iter().map(std::slice::from_ref);
-            (sc.pairs.len(), sc.defect, rounding(one).ok())
-        }
+        Product::Sc(sc) => (sc.pairs, sc.defect, Some(sc.rounding.clone())),
         Product::Qd(qd) => (qd.pairs.len(), qd.defect, qd.rounding.clone()),
         Product::Pc(_) => (0, 0.0, None),
     };

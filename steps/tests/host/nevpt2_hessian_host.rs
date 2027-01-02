@@ -388,74 +388,22 @@ fn product_charge(nevpt2: &str, limit: Option<u64>) -> Result<(usize, u64, u64)>
     Ok((directions, region(Kind::Device), region(Kind::Pinned)))
 }
 
-/// The product's batch of directions is the widest whose scratch the
-/// limit holds, from one direction and its SC partner, two sets, to every
-/// coordinate's at the default; each direction it drops is one set fewer
-/// charged on gpu0, nothing else moving; and under the least, `[eri]
-/// mem_per_gpu` refuses the step `Unsupported`, naming the key, its value
-/// and the least's bytes. Water's 9 coordinates in cc-pVDZ, dry: a set is
-/// about 320 kB, the least about 4.6 MB.
-#[test]
-fn the_products_batch_is_the_widest_the_limit_holds_and_none_is_refused() {
-    let (every, top, pinned) = product_charge(SC, None).expect("the default budgets");
-    assert_eq!(every, 9, "every coordinate's in one chunk at the default");
-    let charges: Vec<(usize, u64, u64)> = [4_700_000, 5_242_880, 6_000_000]
-        .into_iter()
-        .map(|limit| product_charge(SC, Some(limit)).expect("the limit holds a chunk"))
-        .collect();
-    let directions: Vec<usize> = charges.iter().map(|c| c.0).collect();
-    println!("directions {directions:?} beside {every}");
-    assert_eq!(directions[0], 2, "one direction and its partner");
-    assert!(
-        directions.is_sorted_by(|a, b| a < b) && directions[2] < every,
-        "{directions:?}"
-    );
-    let set = (charges[1].1 - charges[0].1) / (directions[1] - directions[0]) as u64;
-    assert!(set > 0, "a direction's set is charged");
-    for &(d, device, held) in charges.iter().chain([&(every, top, pinned)]) {
-        assert_eq!(
-            device,
-            charges[0].1 + set * (d - 2) as u64,
-            "{d} directions"
-        );
-        assert_eq!(
-            held, pinned,
-            "the pinned staging does not move with the width"
-        );
-    }
-    let Err(error) = product_charge(SC, Some(4_194_304)) else {
-        panic!("4 MiB holds no chunk");
-    };
-    println!("{error}");
-    assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
-    for name in [
-        "nevpt2_hessian_response",
-        "one direction and its partner",
-        "[eri] mem_per_gpu = 4194304",
-    ] {
-        assert!(error.message.contains(name), "{name}: {error}");
-    }
-}
-
-/// One root's PC batch is the widest whose Ḃ, products and scratch the
-/// limit holds, from one direction to every coordinate's at the default,
-/// each direction it drops leaving gpu0's device region smaller; a set
-/// `[eri] mem_per_gpu` under one direction's bytes refuses the step
-/// `Unsupported`, naming the key, its value and those bytes, and one at
-/// them holds one direction. Water's 9 coordinates in cc-pVDZ, dry.
-#[test]
-fn the_pc_products_batch_is_the_widest_the_limit_holds_and_a_key_under_one_is_refused() {
-    let pc = "[nevpt2]\n";
-    let (every, top, _) = product_charge(pc, None).expect("the default budgets");
+/// The widths `nevpt2`'s one-root product takes: every coordinate's at the
+/// default; under 4 MiB, less than its least, `Unsupported` naming the key,
+/// its value, `least_is` and the least's bytes; at those bytes one
+/// direction, and a byte under them refused; at twice and three times them
+/// wider, gpu0's device region never smaller.
+fn the_widths_follow_the_limit(nevpt2: &str, least_is: &str) {
+    let (every, top, _) = product_charge(nevpt2, None).expect("the default budgets");
     assert_eq!(every, 9, "every coordinate's in one batch at the default");
-    let Err(error) = product_charge(pc, Some(1 << 22)) else {
+    let Err(error) = product_charge(nevpt2, Some(1 << 22)) else {
         panic!("4 MiB holds no direction");
     };
     println!("{error}");
     assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
     for name in [
         "nevpt2_hessian_response",
-        "one direction",
+        least_is,
         "[eri] mem_per_gpu = 4194304",
     ] {
         assert!(error.message.contains(name), "{name}: {error}");
@@ -466,14 +414,32 @@ fn the_pc_products_batch_is_the_widest_the_limit_holds_and_a_key_under_one_is_re
         .expect("the least's device bytes");
     let charges: Vec<(usize, u64, u64)> = [least, 2 * least, 3 * least]
         .into_iter()
-        .map(|limit| product_charge(pc, Some(limit)).expect("the limit holds a direction"))
+        .map(|limit| product_charge(nevpt2, Some(limit)).expect("the limit holds a direction"))
         .collect();
-    println!("least {least} B: {charges:?} beside ({every}, {top})");
+    for (directions, device, _) in &charges {
+        println!("least {least} B: {directions} directions, {device} B, beside {every}, {top} B");
+    }
     assert_eq!(charges[0].0, 1, "one direction at its own bytes");
     assert!(
-        charges.is_sorted_by(|a, b| a.0 < b.0 && a.1 < b.1),
+        charges.is_sorted_by(|a, b| a.0 < b.0 && a.1 <= b.1) && charges[0].1 < top,
         "{charges:?}"
     );
     assert!(charges[2].0 <= every && charges[2].1 <= top, "{charges:?}");
-    assert!(product_charge(pc, Some(least - 1)).is_err(), "under it");
+    assert!(product_charge(nevpt2, Some(least - 1)).is_err(), "under it");
+}
+
+/// One root's SC batch is the widest whose Ḃ, products and scratch the
+/// limit holds, from one direction, charged as it and its partner, to every
+/// coordinate's at the default, where no width is refused; only a set key
+/// under that least refuses ([`the_widths_follow_the_limit`]). Water's 9
+/// coordinates in cc-pVDZ, dry.
+#[test]
+fn the_products_batch_is_the_widest_the_limit_holds_and_none_is_refused() {
+    the_widths_follow_the_limit(SC, "one direction and its partner");
+}
+
+/// One root's PC batch the same, its least one direction alone.
+#[test]
+fn the_pc_products_batch_is_the_widest_the_limit_holds_and_a_key_under_one_is_refused() {
+    the_widths_follow_the_limit("[nevpt2]\n", "one direction");
 }

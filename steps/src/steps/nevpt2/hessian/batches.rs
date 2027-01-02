@@ -15,7 +15,9 @@
 //! One walk of W^x ([`w_pass`]) gives both ⟨W_i, Λ̇_J⟩ over every i and
 //! the next batch's W, the first batch's being the tangents' own walk's.
 //! Columns of Λ̇ past the directions' ([`Batched::columns`]) ride in the
-//! last batch's walk, where the slab has their places.
+//! last batch's walk, where the slab has their places. A product taken
+//! past the batches, SC's partnered pairs', has its coordinates' Ḃ formed
+//! anew, one at a time ([`Loop::fitted`]).
 
 use std::ops::Range;
 
@@ -31,24 +33,34 @@ use fb_core_gpu::device::{
 use fb_core_gpu::flow::Held;
 use fb_mcscf::derivative;
 use fb_mrpt::functional::Functional;
-use fb_mrpt::nevpt2::hessian::{WRows, WRun, WSource, rotation_x, w_pass, w_pass_scratch};
+use fb_mrpt::nevpt2::hessian::{WRows, WRun, WSource, w_pass, w_pass_scratch};
 use fb_mrpt::nevpt2::hessian_product::product_len;
-use fb_mrpt::nevpt2::hessian_tangents::{one_index, one_index_adjoint};
+use fb_mrpt::nevpt2::hessian_tangents::one_index_adjoint;
 
-use super::product::{At, Pc, Run};
-use super::tenants::{RUN, down, down_into};
+mod fitted;
+
+use super::product::{At, Run};
+use super::tenants::{RUN, down};
 use crate::steps::GPU0;
 
 /// Whether the product goes by [`batches`], with no stack of every
-/// coordinate's Ḃ: one root's PC, which has no partners.
-pub(super) fn batched(pc: Option<Pc>, quasi: bool) -> bool {
-    pc.is_some() && !quasi
+/// coordinate's Ḃ: one root's, SC's and PC's.
+pub(super) const fn batched(quasi: bool) -> bool {
+    !quasi
 }
 
 /// The doubles a direction of a batch takes of [`Loop`]'s `slab`: its Ḃ,
 /// then its product, over `n_det` determinants (every root's).
-pub(super) fn slab_len(f: &Functional, n_det: usize) -> usize {
+fn slab_len(f: &Functional, n_det: usize) -> usize {
     f.counts.aux * f.n_mo() * f.n_mo() + product_len(f, n_det)
+}
+
+/// The doubles of [`Loop`]'s `slab` at batches of `width`: [`slab_len`] a
+/// direction, and where a product has `partners` never under a pair's two
+/// Ḃ and the product along one of them.
+pub(super) fn slab_room(f: &Functional, n_det: usize, width: usize, partners: bool) -> usize {
+    let pair = f.counts.aux * f.n_mo() * f.n_mo() + slab_len(f, n_det);
+    (width * slab_len(f, n_det)).max(if partners { pair } else { 0 })
 }
 
 /// The doubles [`batches`] takes of the device scratch at batches of
@@ -112,11 +124,11 @@ pub(super) struct Loop<'s, 'a> {
     pub(super) h_bar: Part<'s, f64>,
     /// The rotation terms' adjoint Λ on gpu0.
     pub(super) lambda: Part<'s, f64>,
-    /// [`slab_len`] a direction of a batch: a batch's Ḃ, the first's W
-    /// coming in, then its products.
+    /// [`slab_room`]'s: a batch's Ḃ, the first's W coming in, then its
+    /// products.
     pub(super) slab: &'s mut DeviceScratch<'a, f64>,
-    /// Every coordinate's column and a batch's width of them past it, k
-    /// rows each.
+    /// Every coordinate's column and the [`Batched::columns`] past them a
+    /// batch's width holds, k rows each.
     pub(super) paired: &'s mut DeviceScratch<'a, f64>,
     /// The coordinates' X(t) at the adjoint, filled.
     pub(super) x_t: &'s mut DeviceScratch<'a, f64>,
@@ -206,47 +218,20 @@ pub(super) fn batches<D: DeviceSliceMut<f64>>(
 }
 
 impl Loop<'_, '_> {
-    /// Ḃ of `batch` from its W at the slab's head, in place, down into the
-    /// kept stack where there is one, and the batch's X(t).
-    fn form<D: DeviceSliceMut<f64>>(
-        &mut self,
-        held: &mut Held<'_>,
-        at: &At<'_>,
-        batch: Range<usize>,
-        work: &mut D,
-    ) -> Status {
-        let m2 = at.f.n_mo() * at.f.n_mo();
-        let (bq, (h_mo, b_mo)) = (at.f.counts.aux * m2, at.point_mo);
-        let gpu = held.gpu(GPU0);
-        for (slot, i) in batch.clone().enumerate() {
-            let mut b_i = part_mut(self.slab, slot * bq, bq);
-            // h's half is in ḣ already: a sink here.
-            let sink = &mut part_mut(work, 0, m2);
-            one_index(
-                gpu,
-                at.f,
-                h_mo,
-                b_mo,
-                &part(&self.t, i * m2, m2),
-                sink,
-                &mut b_i,
-            )?;
-        }
-        let (first, b) = (batch.start, batch.len());
-        rotation_x(
-            gpu,
-            at.f,
-            self.h_bar,
-            self.lambda,
-            part(&at.stacks.0, first * m2, b * m2),
-            part(&*self.slab, 0, b * bq),
-            &mut part_mut(self.x_t, first * m2, b * m2),
-        )?;
-        if let Some(kept) = &mut self.kept {
-            let into = &mut kept[first * bq..batch.end * bq];
-            down_into(held, self.io, &*self.slab, into)?;
-        }
-        Ok(())
+    /// The pairing [`batches`] leaves, `k × k` column-major, on the host.
+    ///
+    /// # Errors
+    /// The read's failure.
+    ///
+    /// # Panics
+    /// If the host end is not home: an earlier copy failed and took it.
+    pub(super) fn pairing(&mut self, held: &mut Held<'_>) -> Result<Vec<f64>> {
+        let k = self.source.coordinates.k();
+        let end = self.io.take().expect("the copies' host end is home");
+        let end = down(held, end, &*self.paired, k * k)?;
+        let hvp = end[..k * k].to_vec();
+        *self.io = Some(end);
+        Ok(hvp)
     }
 
     /// ⟨ḣ, ḣ̄⟩ + ⟨ċ, ẏ⟩ of `batch`'s products over every coordinate, into

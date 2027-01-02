@@ -56,21 +56,23 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 ///    into the Cartesian ḣ, Ḃ and κ of the run, which
 ///    [`accumulate`](fb_mrpt::nevpt2::hessian::accumulate) takes into the
 ///    coordinates' stacks; ċ and κ_nr from the CP columns in the
-///    coordinates; under PC the tangents take its degenerate-pair rule,
-///    each pair it records left unrotated, and T = τ + κ and the first
-///    batch's W are kept in place of Ḃ (the `batches` module);
+///    coordinates; T = τ + κ and the first batch's W are kept in place of
+///    Ḃ (the `batches` module); under PC the tangents take its
+///    degenerate-pair rule, each pair it records left unrotated;
 /// 3. under SC the mixing refusal,
 ///    [`mixing_step`](fb_mrpt::nevpt2::hessian::mixing_step) at the
 ///    CASSCF's canonical orbital energies (f's core and virtual blocks are
 ///    the CASSCF's at one root); PC, invariant to an inactive rotation,
 ///    has none;
-/// 4. Σ ⟨t_A, HVP t_B⟩ at `nevpt2_response`'s z^c: under SC with its
-///    partnered pairs,
-///    [`sc_product_terms`](fb_mrpt::nevpt2::hessian::sc_product_terms);
+/// 4. Σ ⟨t_A, HVP t_B⟩ at `nevpt2_response`'s z^c, a batch of directions
+///    at a time (`docs/nevpt2_hessian.md`, "What it holds"): under SC
+///    every coordinate's
+///    [`sc_hessian_product`](fb_mrpt::nevpt2::hessian_product::sc_hessian_product),
+///    then its partnered pairs, one direction and its partner a call
+///    ([`PartneredPairs`](fb_mrpt::nevpt2::hessian::PartneredPairs));
 ///    under PC every coordinate's
 ///    [`pc_hessian_product`](fb_mrpt::nevpt2::hessian_product::pc_hessian_product)
-///    at `[hessian] pc_floor`, no partners, a batch of directions at a
-///    time (`docs/nevpt2_hessian.md`, "What it holds"), and each class's kept eigenvalue and smallest lift
+///    at `[hessian] pc_floor`, no partners, and each class's kept eigenvalue and smallest lift
 ///    step reported, every coordinate and class whose lift step is under
 ///    1e-3 bohr refused in one error (a class kept under 1e-10 is
 ///    `nevpt2_response`'s to refuse, before its Lagrangian); then the recorded pairs' own terms,
@@ -187,9 +189,9 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
 
     /// The parts on the heap; its scratch on gpu0 (the `tenants` module's
     /// layout, the product's batch at
-    /// [`directions`](Nevpt2HessianResponseOutput::directions), SC's
-    /// partners two sets of it, a QD state's every product and their
-    /// pairing, one root's PC batch its Ḃ and products and no Ḃ stack, and
+    /// [`directions`](Nevpt2HessianResponseOutput::directions), a QD
+    /// state's every product and their pairing, one root's batch its Ḃ and
+    /// products and no Ḃ stack, SC's never under a partnered pair's, and
     /// the rotation terms' four `k n_mo²` stacks), at one root the explicit
     /// pass's on every other GPU, the manager's lock and every GPU's; under
     /// PC, the product's base walks' U, V, M and M_Δ on the heap, a slab each

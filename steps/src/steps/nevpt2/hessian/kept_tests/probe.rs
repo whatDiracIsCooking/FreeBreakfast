@@ -96,8 +96,8 @@ pub(crate) struct ProbeOutput {
     pub(super) work: HeapBuf<f64>,
     pub(super) paired: Option<HeapBuf<f64>>,
     /// [`Widths`](super::widths::Widths)' parts a width in turn, `k × k`
-    /// each: the product's, τκ, κκ, the κ_oo rows and the degenerate
-    /// pairs'.
+    /// each: the product's, τκ, κκ, the κ_oo rows and under PC the
+    /// degenerate pairs'; under SC the partnered pairs' count and defect.
     pub(super) widths: Vec<[Vec<f64>; 5]>,
 }
 

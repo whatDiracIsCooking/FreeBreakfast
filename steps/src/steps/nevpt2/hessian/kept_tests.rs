@@ -19,13 +19,17 @@
 //!   `[hessian] coordinates`, where no coordinate takes a partner (the Cs
 //!   rule), PC at the Cartesians.
 //! - **Without the request** the Output keeps nothing.
-//! - **The equality of widths** of the one-root PC product's batches: at
+//! - **The equality of widths** of the one-root products' batches: at
 //!   one direction a batch, in three batches and in one, on one B in one
 //!   plan ([`widths`]), each part is the one batch's within 1e-10 of its
 //!   largest element, and C3v ammonia's degenerate pairs' within 1e-12 of
-//!   theirs, one pair a walk against both in the last batch's.
+//!   theirs, one pair a walk against both in the last batch's. SC's of Cs
+//!   ammonia in coordinates two of which break the symmetry along one A″
+//!   direction ([`broken`]), a pair the walk takes: its partners' Ḃ are
+//!   formed in two places at one direction a batch and its product, past
+//!   the batches, is in `hvp`, which is symmetric at every width.
 //!
-//! Slow (`docs/testing.md`, "Slow cases"): five chains through the
+//! Slow (`docs/testing.md`, "Slow cases"): six chains through the
 //! Hessian's response.
 
 #![cfg(test)]
@@ -117,6 +121,42 @@ fn in_plane() -> Vec<Vec<f64>> {
         }
     }
     rows
+}
+
+/// Cs ammonia's seven A′ coordinates, `fb-mcscf`'s carried golden's, the
+/// first of them, a, turned with its A″ coordinate 8, o, into
+/// (a + o) / √2 and (a − o) / √2: both populate the empty perturbers along
+/// ±o alone, so they are each other's partners at one η and the walk takes
+/// the pair.
+fn broken() -> Vec<Vec<f64>> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../mcscf/gpu/tests/data/nevpt2_hessian/nh3_cs_sto3g.json");
+    let doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let all: Vec<Vec<f64>> = serde_json::from_value(doc["coordinates"]["vectors"].clone()).unwrap();
+    let turned = |sign: f64| {
+        (all[0].iter().zip(&all[8]))
+            .map(|(a, o)| (a + sign * o) * std::f64::consts::FRAC_1_SQRT_2)
+            .collect()
+    };
+    let mut rows = all[..7].to_vec();
+    rows[0] = turned(1.0);
+    rows.push(turned(-1.0));
+    rows
+}
+
+/// The config of `name` of `tests/data/nevpt2_hessian`, whole, in `rows`
+/// where given.
+fn fixture(name: &str, rows: Option<Vec<Vec<f64>>>) -> Config {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/nevpt2_hessian");
+    let text = std::fs::read_to_string(dir.join(format!("{name}.toml"))).unwrap();
+    let mut config = Config::parse(&format!("{text}[hessian]\n"), &dir).unwrap();
+    config.output = None;
+    config.resources.nan_fill = true;
+    config
+        .options_mut::<crate::Hessian<crate::Scf>>()
+        .coordinates = rows;
+    config
 }
 
 /// The case's config at `contraction` (`"sc"` or `"pc"`), in `rows` where
@@ -235,8 +275,11 @@ fn without_the_request_nothing_is_kept() {
 
 /// The parts of [`Widths`] over `config`'s plan: each width's within
 /// [`SAME`] of the one batch's largest element, the degenerate pairs'
-/// within [`PAIRS_SAME`], and that largest element.
-fn the_widths_agree(name: &str, config: Config) -> f64 {
+/// within [`PAIRS_SAME`], and the one batch's parts. Under SC its
+/// partnered pairs and their defect stand in the degenerate pairs' place,
+/// the count the same and the defect under the walk's 1e-6.
+fn the_widths_agree(name: &str, config: Config) -> [Vec<f64>; 5] {
+    let sc = config.options::<crate::Nevpt2Step>().contraction == crate::Contraction::Sc;
     let start = std::time::Instant::now();
     let plan = ran(config, false, Widths);
     let out = plan.output(Widths);
@@ -250,6 +293,11 @@ fn the_widths_agree(name: &str, config: Config) -> f64 {
     {
         let named = ["hvp", "tau", "kappa", "kappa_oo", "degenerate"];
         for ((part, want), term) in parts.iter().zip(whole).zip(named) {
+            if sc && term == "degenerate" {
+                println!("{name}, {batches}: {part:?} pairs and defect, {want:?} in one");
+                assert!(part[0].to_bits() == want[0].to_bits() && part[1] < 1e-6);
+                continue;
+            }
             let bar = if term == "degenerate" {
                 PAIRS_SAME
             } else {
@@ -264,7 +312,7 @@ fn the_widths_agree(name: &str, config: Config) -> f64 {
         }
     }
     println!("{name}: {:.1} s", start.elapsed().as_secs_f64());
-    max_abs(&whole[4])
+    whole.clone()
 }
 
 /// The one-root PC product's batches at every width, of the skew water.
@@ -276,8 +324,38 @@ fn the_pc_products_parts_are_one_at_every_batch_width() {
         return;
     }
     let _card = fb_core_gpu::device::hold_the_card();
-    let pairs = the_widths_agree(CASE, config("pc", None));
+    let pairs = max_abs(&the_widths_agree(CASE, config("pc", None))[4]);
     assert!(pairs.to_bits() == 0, "no degenerate pair: {pairs:e}");
+}
+
+/// The one-root SC product's at every width, of Cs ammonia in
+/// [`broken`]'s coordinates, whose one pair is taken again as each other's
+/// partners.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the fixture's SCF and CASSCF take a fraction of its run:
+// a run directory's guard costs what it saves.
+fn the_sc_products_parts_are_one_at_every_batch_width() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let _card = fb_core_gpu::device::hold_the_card();
+    let name = "nh3_cs_sto3g";
+    let [hvp, .., pairs] = the_widths_agree(name, fixture(name, Some(broken())));
+    assert!(pairs[0].to_bits() == 1.0_f64.to_bits(), "{pairs:?}");
+    let k = hvp.len().isqrt();
+    let skew = (0..k * k).fold(0.0_f64, |s, at| {
+        s.max((hvp[at] - hvp[(at % k) * k + at / k]).abs())
+    });
+    println!(
+        "{name}: hvp's asymmetry {skew:.3e} of {:.3e}",
+        max_abs(&hvp)
+    );
+    assert!(
+        skew <= SAME * max_abs(&hvp),
+        "the pair's among them: {skew:e}"
+    );
 }
 
 /// The same of C3v ammonia, whose two virtual e pairs' Λ̇ ride one in the
@@ -292,11 +370,7 @@ fn the_degenerate_pairs_part_is_one_at_every_batch_width() {
         return;
     }
     let _card = fb_core_gpu::device::hold_the_card();
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/nevpt2_hessian");
-    let text = std::fs::read_to_string(dir.join("nh3_c3v_631g.toml")).unwrap();
-    let mut config = Config::parse(&format!("{text}[hessian]\n"), &dir).unwrap();
-    config.output = None;
-    config.resources.nan_fill = true;
-    let pairs = the_widths_agree("nh3_c3v_631g", config);
+    let name = "nh3_c3v_631g";
+    let pairs = max_abs(&the_widths_agree(name, fixture(name, None))[4]);
     assert!(pairs > 0.0, "the pairs have a part");
 }

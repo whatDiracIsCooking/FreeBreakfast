@@ -15,9 +15,10 @@ use super::super::eigenvector::{Nevpt2EigenvectorResponseOutput, Nevpt2Eigenvect
 use super::super::pairs_dw::Keep;
 use super::super::pc_batches::pc_product;
 use super::super::pc_qd::qd_state;
-use super::super::product::{At, DegenerateTenants, Product, Run, Wz, sc_product};
+use super::super::product::{At, DegenerateTenants, Product, Run, Wz};
 use super::super::qd_pairs::{PairTenants, QdCarve, each_pair};
 use super::super::qd_product::w_of;
+use super::super::sc_batches::sc_product;
 use super::super::tenants::{PcTenants, copy_up};
 use super::super::terms::{Turn, adjoint_up, rotation, turned};
 use super::point::{Fixed, Point};
@@ -106,8 +107,8 @@ impl Reads<'_> {
 
 impl<'a> Body<'_, 'a> {
     /// The product at `point` and the `tangents`' stacks, at
-    /// `nevpt2_response`'s z^c: a QD state's at W = R_P R_Pᵀ, one root's
-    /// SC, or its PC a batch of directions at a time, the Lagrangian's
+    /// `nevpt2_response`'s z^c: a QD state's at W = R_P R_Pᵀ, or one
+    /// root's, SC or PC, a batch of directions at a time, the Lagrangian's
     /// adjoint up first and the coordinates' X(t) there filled with it.
     ///
     /// # Errors
@@ -147,47 +148,48 @@ impl<'a> Body<'_, 'a> {
             h_work: &mut h_work[..],
             work: &mut tangents.work,
         };
-        let (product, qd_carve) = match &mut tangents.walked {
-            Some(walked) => {
-                let t = spans.pc_tenants;
-                let [_, paired] = t.products;
-                let mut on = Loop {
-                    width: walked.width,
-                    source: r.source(&point.fixed, &tangents.kept, &walked.q_t),
-                    t: part(&walked.t, 0, at.stacks.0.len()),
-                    h_bar: part(&h_bar, 0, r.lens.m2),
-                    lambda: part(&lambda, 0, r.lens.qm2),
-                    slab: &mut walked.slab,
-                    paired: &mut scratch.device(GPU0, paired),
-                    x_t: &mut x_t,
-                    run: &mut walked.run,
-                    walk: &mut tangents.walk,
-                    io: &mut self.io,
-                    kept: self.out.kept.as_mut().map(|(stacks, _)| &mut stacks[1][..]),
-                };
+        let (product, qd_carve) = if let Some(walked) = &mut tangents.walked {
+            let t = spans.pc_tenants;
+            let [_, paired] = t.products;
+            let mut on = Loop {
+                width: walked.width,
+                source: r.source(&point.fixed, &tangents.kept, &walked.q_t),
+                t: part(&walked.t, 0, at.stacks.0.len()),
+                h_bar: part(&h_bar, 0, r.lens.m2),
+                lambda: part(&lambda, 0, r.lens.qm2),
+                slab: &mut walked.slab,
+                paired: &mut scratch.device(GPU0, paired),
+                x_t: &mut x_t,
+                run: &mut walked.run,
+                walk: &mut tangents.walk,
+                io: &mut self.io,
+                kept: self.out.kept.as_mut().map(|(stacks, _)| &mut stacks[1][..]),
+            };
+            let product = if r.pc.is_some() {
                 let tenants = DegenerateTenants {
                     scratch: &mut scratch.device(GPU0, t.degenerate),
                     info: &mut scratch.device(GPU0, t.info),
                     host_info: &mut Some(scratch.pinned(GPU0, t.h_info)),
                 };
-                let terms = pc_product(held, &at, z_c, &mut on, tenants, run.again())?;
-                (Product::Pc(terms), None)
-            }
+                let run = run.again();
+                Product::Pc(pc_product(held, &at, z_c, &mut on, tenants, run)?)
+            } else {
+                Product::Sc(sc_product(held, &at, z_c, &mut on, run.again())?)
+            };
+            (product, None)
+        } else {
             // W = R_P R_Pᵀ of the state's H_eff eigenvector, term (ii)'s.
-            None if r.quasi => {
-                let w = w_of(r.lagrangian, ev.as_deref())?;
-                let mut carve = QdCarve::carve(spans.pc_tenants, spans.pair, scratch);
-                let dynamic = tangents.dynamic.as_ref();
-                let slot = dynamic.and_then(|d| d.slot(at.q.rows()));
-                let wz = Wz {
-                    w: &w[..],
-                    z: z_c,
-                    w_dot: slot.as_deref(),
-                };
-                let terms = qd_state(held, &at, wz, &mut carve, run.again())?;
-                (Product::Qd(terms), Some(carve))
-            }
-            None => (Product::Sc(sc_product(held, &at, z_c, run.again())?), None),
+            let w = w_of(r.lagrangian, ev.as_deref())?;
+            let mut carve = QdCarve::carve(spans.pc_tenants, spans.pair, scratch);
+            let dynamic = tangents.dynamic.as_ref();
+            let slot = dynamic.and_then(|d| d.slot(at.q.rows()));
+            let wz = Wz {
+                w: &w[..],
+                z: z_c,
+                w_dot: slot.as_deref(),
+            };
+            let terms = qd_state(held, &at, wz, &mut carve, run.again())?;
+            (Product::Qd(terms), Some(carve))
         };
         drop(stage);
         Ok(Produced {

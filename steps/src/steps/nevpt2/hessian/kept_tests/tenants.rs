@@ -25,6 +25,7 @@ use crate::steps::nevpt2::hessian::coordinates::{
 };
 use crate::steps::nevpt2::hessian::pc_batches::pc_product;
 use crate::steps::nevpt2::hessian::product::{At, DegenerateTenants, Pc, Run};
+use crate::steps::nevpt2::hessian::sc_batches::sc_product;
 use crate::steps::nevpt2::hessian::tenants::{Tenants, WEIGHTS, copy_up, up};
 use crate::steps::nevpt2::hessian::terms::{Turn, turned};
 use crate::steps::nevpt2::response::tenants::integrals;
@@ -221,7 +222,7 @@ impl Of<'_> {
             aux: self.aux,
             pairs: self.pairs,
             f: self.f,
-            pc: true,
+            pc: self.pc.is_some(),
             point_mo: (
                 part(&fixed.h_mo, 0, self.m2),
                 part(&fixed.b_mo, 0, self.qm2),
@@ -315,7 +316,14 @@ impl Of<'_> {
             h_work: &mut loose.h_work[..],
             work: &mut loose.work,
         };
-        let terms = pc_product(held, &at, part(&fixed.zc, 0, m2), &mut on, tenants, run)?;
+        let z = part(&fixed.zc, 0, m2);
+        let (hvp, last) = if self.pc.is_some() {
+            let terms = pc_product(held, &at, z, &mut on, tenants, run)?;
+            (terms.hvp, terms.degenerate)
+        } else {
+            let terms = sc_product(held, &at, z, &mut on, run)?;
+            (terms.hvp, [terms.pairs as f64, terms.defect].to_vec())
+        };
         let turn = Turn {
             point_mo: at.point_mo,
             stacks: at.rotating,
@@ -328,6 +336,6 @@ impl Of<'_> {
             work: &mut loose.work,
         };
         let r = turned(held, self.f, turn)?;
-        Ok([terms.hvp, r.tau, r.kappa, r.kappa_oo, terms.degenerate])
+        Ok([hvp, r.tau, r.kappa, r.kappa_oo, last])
     }
 }

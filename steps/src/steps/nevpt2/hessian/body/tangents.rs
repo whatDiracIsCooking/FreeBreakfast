@@ -196,7 +196,7 @@ impl<'a> Body<'_, 'a> {
         let mut run = spans.run.map(dev);
         let [mut h_run, mut b_run, mut k_run, mut c_run] = spans.chunk.map(dev);
         let [mut slab, mut t] = spans.batch.map(dev);
-        let width = batched(r.pc, r.quasi).then(|| self.out.directions.min(k));
+        let width = batched(r.quasi).then(|| self.out.directions.min(k));
         let mut walk = spans.walk.carve(scratch);
         let mut work = dev(spans.work);
         let mut end = Some(scratch.pinned(GPU0, spans.h_end));

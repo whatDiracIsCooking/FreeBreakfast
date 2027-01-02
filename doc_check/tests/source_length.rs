@@ -58,7 +58,6 @@ mcscf/gpu/tests/device/nac_device.rs 2144
 mrpt/gpu/tests/device/casscf_hessian_roots_device.rs 1878
 mrpt/gpu/tests/device/nevpt2_adjoint_device.rs 2152
 mrpt/gpu/tests/device/nevpt2_cubic_total_device.rs 1561
-mrpt/gpu/tests/device/nevpt2_hessian_product_device.rs 1888
 mrpt/gpu/tests/device/nevpt2_qd_adjoint_device.rs 1604
 mrpt/gpu/tests/device/nevpt2_qd_device.rs 2068
 mrpt/gpu/tests/device/nevpt2_qd_functional_device.rs 2088

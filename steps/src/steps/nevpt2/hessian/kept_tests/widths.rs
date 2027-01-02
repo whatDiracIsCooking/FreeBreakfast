@@ -1,6 +1,6 @@
 //! The batches' probe (the parent module's equality of widths): the
 //! step's point rebuilt once in its own layout, then the tangents' walk,
-//! the one-root PC product by [`batches`](crate::steps::nevpt2::hessian::batches)
+//! the one-root product, PC's or SC's, by [`batches`](crate::steps::nevpt2::hessian::batches)
 //! and the rotation terms at each of [`widths`], on one B in one plan.
 
 use fb_core::error_handling::{Result, Status};
@@ -71,9 +71,12 @@ impl Step<MainBus> for Widths {
         budget.scratch(GPU0, Kind::Device, t.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
         lock_eri_and_every_gpu(budget);
-        let slabs = (pc_hessian_product_pool(&f.counts, 1))
-            .map(|len| budget.heap(len))
-            .collect();
+        let slabs = match t.pc {
+            Some(_) => (pc_hessian_product_pool(&f.counts, 1))
+                .map(|len| budget.heap(len))
+                .collect(),
+            None => Vec::new(),
+        };
         Ok(ProbeOutput {
             pc: t.pc,
             pool: HeldPool::new(slabs),
