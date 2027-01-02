@@ -1,0 +1,92 @@
+diff --git a/core/gpu/src/budget/lease.rs b/core/gpu/src/budget/lease.rs
+index 8a428b029..54911cf9c 100644
+--- a/core/gpu/src/budget/lease.rs
++++ b/core/gpu/src/budget/lease.rs
+@@ -60,12 +60,63 @@ impl<T> Span<T> {
+     }
+ }
+
++static TRACED: Mutex<Vec<(usize, usize, usize, std::backtrace::Backtrace)>> =
++    Mutex::new(Vec::new());
++
++/// Print every span of the layout `bytes` long with the most of them, each
++/// with the frames that laid it out, and under a span those of the layout
++/// it stands for, `depth` deeper.
++pub(crate) fn print_spans(bytes: usize, depth: usize) {
++    let all = locked(&TRACED);
++    print_under(&all, bytes, depth, &mut Vec::new());
++}
++
++fn print_under(
++    all: &[(usize, usize, usize, std::backtrace::Backtrace)],
++    bytes: usize,
++    depth: usize,
++    seen: &mut Vec<usize>,
++) {
++    let ends = all.iter().filter(|t| t.1 + t.2 == bytes && !seen.contains(&t.0) && bytes > 4096);
++    let counted = ends.map(|t| (all.iter().filter(|u| u.0 == t.0 && u.2 > 0).count(), t.0));
++    let Some((count, id)) = counted.max() else {
++        return;
++    };
++    if depth > 0 && count < 2 {
++        return;
++    }
++    let all_bytes = bytes;
++    for (_, offset, bytes, trace) in all.iter().filter(|t| t.0 == id) {
++        let trace = trace.to_string();
++        let at: Vec<&str> = (trace.lines())
++            .filter_map(|l| l.trim().strip_prefix("at "))
++            .filter(|l| l.contains("/pool-7/") && !l.contains("core/gpu/"))
++            .filter_map(|l| l.split("/pool-7/").nth(1))
++            .collect();
++        eprintln!("SPAN {depth} {offset} {bytes} {}", at.join(" "));
++        if depth < 4 && *bytes > 1 << 20 && *bytes > all_bytes / 50 {
++            seen.push(id);
++            print_under(all, *bytes, depth + 1, seen);
++            seen.pop();
++        }
++    }
++}
++
+ /// A step's region of one scratch pool, laid out: the one
+ /// function both `mem_budget` and the body call. `mem_budget` declares
+ /// [`Layout::bytes`]; the body carves the spans.
+-#[derive(Debug, Default)]
++#[derive(Debug)]
+ pub struct Layout {
+     bytes: usize,
++    id: usize,
++}
++
++impl Default for Layout {
++    fn default() -> Self {
++        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++        Self { bytes: 0, id }
++    }
+ }
+
+ impl Layout {
+@@ -89,6 +140,9 @@ impl Layout {
+             panic!("a layout of {len} elements past {offset} bytes exceeds isize::MAX");
+         };
+         self.bytes = end;
++        let bytes = end - offset;
++        let trace = std::backtrace::Backtrace::force_capture();
++        locked(&TRACED).push((self.id, offset, bytes, trace));
+         Span {
+             offset,
+             len,
+diff --git a/core/gpu/src/budget/ledger/handle.rs b/core/gpu/src/budget/ledger/handle.rs
+index 4139353cc..7dc93ba17 100644
+--- a/core/gpu/src/budget/ledger/handle.rs
++++ b/core/gpu/src/budget/ledger/handle.rs
+@@ -166,6 +166,8 @@ impl Budget<'_> {
+     #[debug_requires(lt!(gpu, self.gpus()), "the gpu is in the run")]
+     pub fn scratch(&self, gpu: usize, kind: Kind, bytes: usize) {
+         self.ledger.assert_open(self.step);
++        eprintln!("SCRATCH {} {gpu} {kind:?} {bytes}", self.step);
++        crate::budget::lease::print_spans(bytes, 0);
+         let bytes = (bytes as u64).div_ceil(ALIGN) * ALIGN;
+         let column = Column::scratch(gpu, kind);
+         let mut rows = locked(&self.ledger.scratch);
