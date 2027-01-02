@@ -216,7 +216,7 @@ impl EriManager {
         d.iter().filter_map(|m| m.right().zip(m.cols())).all(|(r, k)| {
             d.iter()
                 .find_map(|m| m.right().zip(m.cols()))
-                .is_some_and(|(r0, k0)| r.as_ptr() == r0.as_ptr() && r.len() == r0.len() && k == k0)
+                .is_some_and(|(r0, k0)| r.as_ptr().addr() == r0.as_ptr().addr() && r.len() == r0.len() && k == k0)
         }),
         "every left factor of the pass is against the same right factor"
     )]

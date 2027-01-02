@@ -13,7 +13,7 @@ use crate::budget::Kind;
 use crate::budget::buffers::Plain;
 use crate::budget::carve_set::CarveSet;
 use crate::budget::ledger::{Ledger, locked};
-use crate::device::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Stream};
+use crate::device::{DevicePtr, DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Stream};
 
 /// A slice's place in a layout: `len` elements of `T` at a byte offset of
 /// the bytes the layout lays out, a step's region or an `Output`'s buffer.
@@ -329,8 +329,8 @@ impl<T: Plain> DeviceScratch<'_, T> {
 // apart from all other scratch (`Lease::carve`) and the region of every
 // step that may run at once with this one (the closure and the locks).
 unsafe impl<T> DeviceSlice<T> for DeviceScratch<'_, T> {
-    fn as_ptr(&self) -> *const T {
-        self.ptr
+    fn as_ptr(&self) -> DevicePtr<T> {
+        DevicePtr::new(self.ptr, self)
     }
     fn len(&self) -> usize {
         self.len
@@ -343,8 +343,8 @@ unsafe impl<T> DeviceSlice<T> for DeviceScratch<'_, T> {
 // SAFETY: as above, and `&mut self` is the one user.
 #[contract_trait]
 unsafe impl<T> DeviceSliceMut<T> for DeviceScratch<'_, T> {
-    fn as_mut_ptr(&mut self) -> *mut T {
-        self.ptr
+    fn as_mut_ptr(&mut self) -> DevicePtr<T> {
+        DevicePtr::new(self.ptr, self)
     }
 }
 

@@ -73,7 +73,7 @@ pub(crate) fn spin_square(
     y: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let y = write_address(y);
+    let y = write_address(y, gpu.stream());
     let Sector {
         n,
         alpha,
@@ -88,7 +88,9 @@ pub(crate) fn spin_square(
         ..
     } = op;
     let (links_a, strings_b, links_b) = (alpha.replacements(), beta.strings(), beta.replacements());
-    let tables = restricted.then(|| alpha.space(beta, 0, 0)).flatten();
+    let tables = restricted
+        .then(|| alpha.space(gpu.stream(), beta, 0, 0))
+        .flatten();
     let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
     #[expect(
         clippy::cast_possible_truncation,
@@ -112,10 +114,10 @@ pub(crate) fn spin_square(
             n,
             string_count(alpha),
             string_count(beta),
-            links_a.as_ptr(),
+            links_a.as_ptr().on(gpu.stream()),
             per(alpha),
-            strings_b.as_ptr(),
-            links_b.as_ptr(),
+            strings_b.as_ptr().on(gpu.stream()),
+            links_b.as_ptr().on(gpu.stream()),
             per(beta),
             at,
             constant,
@@ -123,7 +125,7 @@ pub(crate) fn spin_square(
             scale,
             accumulate,
             k,
-            x.as_ptr(),
+            x.as_ptr().on(gpu.stream()),
             y,
         )
     };
@@ -153,7 +155,7 @@ pub(crate) fn spin_diagonal(
     shifted: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let shifted = write_address(shifted);
+    let shifted = write_address(shifted, gpu.stream());
     let Sector {
         n,
         alpha,
@@ -168,7 +170,9 @@ pub(crate) fn spin_diagonal(
         ..
     } = op;
     let (strings_a, strings_b) = (alpha.strings(), beta.strings());
-    let tables = restricted.then(|| alpha.space(beta, 0, 0)).flatten();
+    let tables = restricted
+        .then(|| alpha.space(gpu.stream(), beta, 0, 0))
+        .flatten();
     let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
     #[expect(
         clippy::cast_possible_truncation,
@@ -190,13 +194,13 @@ pub(crate) fn spin_diagonal(
             n,
             string_count(alpha),
             string_count(beta),
-            strings_a.as_ptr(),
-            strings_b.as_ptr(),
+            strings_a.as_ptr().on(gpu.stream()),
+            strings_b.as_ptr().on(gpu.stream()),
             at,
             constant,
             shift,
             scale,
-            diagonal.as_ptr(),
+            diagonal.as_ptr().on(gpu.stream()),
             shifted,
         )
     };
@@ -220,7 +224,7 @@ pub(crate) fn precondition(
     out: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let out = write_address(out);
+    let out = write_address(out, gpu.stream());
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
@@ -231,7 +235,14 @@ pub(crate) fn precondition(
     // has no other user until the work enqueued here finishes, so it is
     // apart from `shifted`.
     let launch = || unsafe {
-        fb_ci_precondition(gpu.stream().raw(), n, shift, floor, shifted.as_ptr(), out)
+        fb_ci_precondition(
+            gpu.stream().raw(),
+            n,
+            shift,
+            floor,
+            shifted.as_ptr().on(gpu.stream()),
+            out,
+        )
     };
     launch_status("fb_ci_precondition", launch)
 }

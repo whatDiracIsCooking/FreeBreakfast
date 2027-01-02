@@ -352,7 +352,7 @@ impl GpuResources {
         ldc: i32,
     ) -> Status {
         let _current = self.current();
-        let c = write_address(c);
+        let c = write_address(c, self.stream());
         // SAFETY: each operand covers its extent, the caller's promise, and
         // stays so until the enqueued work finishes (the slices' promise); C
         // is its memory's only user, so apart from A and B. The handle is
@@ -367,9 +367,9 @@ impl GpuResources {
                 n,
                 k,
                 &alpha,
-                a.as_ptr(),
+                a.as_ptr().on(self.stream()),
                 lda,
-                b.as_ptr(),
+                b.as_ptr().on(self.stream()),
                 ldb,
                 &beta,
                 c,
@@ -530,7 +530,7 @@ impl GpuResources {
             return self.batched_columns(extents, &product, strides, c, ldc, batch);
         }
         let _current = self.current();
-        let c = write_address(c);
+        let c = write_address(c, self.stream());
         // SAFETY: each batch covers its extent, checked above, the C
         // operands apart from one another by their stride, and stays so
         // until the enqueued work finishes; C is its memory's only user.
@@ -543,10 +543,10 @@ impl GpuResources {
                 n,
                 k,
                 &alpha,
-                a.as_ptr(),
+                a.as_ptr().on(self.stream()),
                 lda,
                 stride_a,
-                b.as_ptr(),
+                b.as_ptr().on(self.stream()),
                 ldb,
                 stride_b,
                 &beta,
@@ -586,7 +586,7 @@ impl GpuResources {
         self.check_matrix("gemv", "x", x, nx, 1, nx.max(1));
         self.check_matrix("gemv", "y", y, ny, 1, ny.max(1));
         let _current = self.current();
-        let y = write_address(y);
+        let y = write_address(y, self.stream());
         // SAFETY: as `gemm`'s, the vectors at stride 1.
         blas_status("gemv", || unsafe {
             T::GEMV(
@@ -595,9 +595,9 @@ impl GpuResources {
                 m,
                 n,
                 &alpha,
-                a.as_ptr(),
+                a.as_ptr().on(self.stream()),
                 lda,
-                x.as_ptr(),
+                x.as_ptr().on(self.stream()),
                 1,
                 &beta,
                 y,
@@ -633,7 +633,7 @@ impl GpuResources {
         self.check_matrix("symv", "x", x, n, 1, n.max(1));
         self.check_matrix("symv", "y", y, n, 1, n.max(1));
         let _current = self.current();
-        let y = write_address(y);
+        let y = write_address(y, self.stream());
         // SAFETY: as `gemm`'s, the vectors at stride 1.
         blas_status("symv", || unsafe {
             T::SYMV(
@@ -641,9 +641,9 @@ impl GpuResources {
                 fill,
                 n,
                 &alpha,
-                a.as_ptr(),
+                a.as_ptr().on(self.stream()),
                 lda,
-                x.as_ptr(),
+                x.as_ptr().on(self.stream()),
                 1,
                 &beta,
                 y,
@@ -685,7 +685,7 @@ impl GpuResources {
         self.check_matrix("symm", "B", b, m, n, ldb);
         self.check_matrix("symm", "C", c, m, n, ldc);
         let _current = self.current();
-        let c = write_address(c);
+        let c = write_address(c, self.stream());
         // SAFETY: as `gemm`'s.
         blas_status("symm", || unsafe {
             T::SYMM(
@@ -695,9 +695,9 @@ impl GpuResources {
                 m,
                 n,
                 &alpha,
-                a.as_ptr(),
+                a.as_ptr().on(self.stream()),
                 lda,
-                b.as_ptr(),
+                b.as_ptr().on(self.stream()),
                 ldb,
                 &beta,
                 c,
@@ -738,7 +738,7 @@ impl GpuResources {
         self.check_matrix("geam", "B", b, rb, cb, ldb);
         self.check_matrix("geam", "C", c, m, n, ldc);
         let _current = self.current();
-        let c = write_address(c);
+        let c = write_address(c, self.stream());
         // SAFETY: as `gemm`'s.
         blas_status("geam", || unsafe {
             wwr_sys::wwr_blas_dgeam(
@@ -748,10 +748,10 @@ impl GpuResources {
                 m,
                 n,
                 &alpha,
-                a.as_ptr(),
+                a.as_ptr().on(self.stream()),
                 lda,
                 &beta,
-                b.as_ptr(),
+                b.as_ptr().on(self.stream()),
                 ldb,
                 c,
                 ldc,
@@ -787,7 +787,7 @@ impl GpuResources {
         self.check_matrix("dgmm", "x", x, nx, 1, nx.max(1));
         self.check_matrix("dgmm", "C", c, m, n, ldc);
         let _current = self.current();
-        let c = write_address(c);
+        let c = write_address(c, self.stream());
         // SAFETY: as `gemm`'s, `x` at stride 1.
         blas_status("dgmm", || unsafe {
             wwr_sys::wwr_blas_ddgmm(
@@ -795,9 +795,9 @@ impl GpuResources {
                 side,
                 m,
                 n,
-                a.as_ptr(),
+                a.as_ptr().on(self.stream()),
                 lda,
-                x.as_ptr(),
+                x.as_ptr().on(self.stream()),
                 1,
                 c,
                 ldc,
@@ -880,7 +880,7 @@ impl GpuResources {
         self.check_matrix("syrk", "A", a, ra, ca, lda);
         self.check_matrix("syrk", "C", c, n, n, ldc);
         let _current = self.current();
-        let c = write_address(c);
+        let c = write_address(c, self.stream());
         // SAFETY: as `gemm`'s.
         blas_status("syrk", || unsafe {
             T::SYRK(
@@ -890,7 +890,7 @@ impl GpuResources {
                 n,
                 k,
                 &alpha,
-                a.as_ptr(),
+                a.as_ptr().on(self.stream()),
                 lda,
                 &beta,
                 c,
@@ -934,7 +934,7 @@ impl GpuResources {
         self.check_matrix("syr2k", "B", b, rows, cols, ldb);
         self.check_matrix("syr2k", "C", c, n, n, ldc);
         let _current = self.current();
-        let c = write_address(c);
+        let c = write_address(c, self.stream());
         // SAFETY: as `gemm`'s.
         blas_status("syr2k", || unsafe {
             T::SYR2K(
@@ -944,9 +944,9 @@ impl GpuResources {
                 n,
                 k,
                 &alpha,
-                a.as_ptr(),
+                a.as_ptr().on(self.stream()),
                 lda,
-                b.as_ptr(),
+                b.as_ptr().on(self.stream()),
                 ldb,
                 &beta,
                 c,

@@ -141,7 +141,7 @@ pub fn three_center_spherical_class<'s, H: HostSlice<i32>>(
     );
     let len = cells.len();
     let uploaded = stream.upload(&mut part_mut(cells_dev, 0, len), cells)?;
-    let view = class_view(la, lb, n_rec, records);
+    let view = class_view(stream, la, lb, n_rec, records);
     let _current = ScopedDevice::new(stream.physical());
     #[expect(
         clippy::cast_possible_truncation,
@@ -165,12 +165,12 @@ pub fn three_center_spherical_class<'s, H: HostSlice<i32>>(
             &view,
             lp,
             n_aux_rec as i32,
-            aux.as_ptr(),
+            aux.as_ptr().on(stream),
             n_cell as i32,
-            cells_dev.as_ptr(),
+            cells_dev.as_ptr().on(stream),
             n_col as i32,
             n_aux as i32,
-            write_address(eri3),
+            write_address(eri3, stream),
         )
     };
     launch_status(&format!("{KERNEL} ({la}, {lb}, {lp})"), launch)?;

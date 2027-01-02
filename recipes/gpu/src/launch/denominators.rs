@@ -50,7 +50,7 @@ pub fn divide_t1(
         reason = "divide_t1's contract"
     )]
     let (n_occ, n_vir) = (eps_occ.len() as i32, eps_vir.len() as i32);
-    let t1 = write_address(t1);
+    let t1 = write_address(t1, gpu.stream());
     // SAFETY: `t1` holds n_occ n_vir doubles, `eps_occ` n_occ and `eps_vir`
     // n_vir (the contracts); `t1` has no other user until the work enqueued
     // here finishes (DeviceSliceMut's promise), so it is apart from the two
@@ -60,8 +60,8 @@ pub fn divide_t1(
             gpu.stream().raw(),
             n_occ,
             n_vir,
-            eps_occ.as_ptr(),
-            eps_vir.as_ptr(),
+            eps_occ.as_ptr().on(gpu.stream()),
+            eps_vir.as_ptr().on(gpu.stream()),
             t1,
         )
     };
@@ -108,7 +108,7 @@ pub fn divide_t2(
         reason = "divide_t2's contract"
     )]
     let (n_occ, n_vir) = (eps_occ.len() as i32, eps_vir.len() as i32);
-    let t2 = write_address(t2);
+    let t2 = write_address(t2, gpu.stream());
     // SAFETY: `t2` holds n_occ² n_vir² doubles, `eps_occ` n_occ and
     // `eps_vir` n_vir (the contracts); `t2` has no other user until the work
     // enqueued here finishes (DeviceSliceMut's promise), so it is apart from
@@ -118,8 +118,8 @@ pub fn divide_t2(
             gpu.stream().raw(),
             n_occ,
             n_vir,
-            eps_occ.as_ptr(),
-            eps_vir.as_ptr(),
+            eps_occ.as_ptr().on(gpu.stream()),
+            eps_vir.as_ptr().on(gpu.stream()),
             t2,
         )
     };

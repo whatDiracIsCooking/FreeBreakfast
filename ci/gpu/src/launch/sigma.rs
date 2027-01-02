@@ -22,7 +22,7 @@ use fb_core::error_handling::Status;
 use fb_core::primitives::triangle_len;
 use fb_core::{fits_i32, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, ScopedDevice, launch_status, write_address,
+    DeviceSlice, DeviceSliceMut, GpuResources, ScopedDevice, Stream, launch_status, write_address,
 };
 
 use super::singlets::Tables;
@@ -120,14 +120,15 @@ pub(crate) fn rows_over(
     }
 }
 
-/// The tables of a launch over `space` of `alpha`'s, or a null pointer's
+/// The tables of a launch on `stream` over `space` of `alpha`'s, or a null pointer's
 /// for the plain layout.
 fn tables(
+    stream: &Stream,
     alpha: &DeviceStringSet,
     beta: &DeviceStringSet,
     space: Option<Spaces>,
 ) -> Option<fb_ci_space> {
-    space.and_then(|s| alpha.space(beta, s.rows, s.read))
+    space.and_then(|s| alpha.space(stream, beta, s.rows, s.read))
 }
 
 /// A set's links a string: its lists' words over its strings.
@@ -180,7 +181,7 @@ pub(crate) fn gather_d(
     d: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let d = write_address(d);
+    let d = write_address(d, gpu.stream());
     let Sector {
         n,
         alpha,
@@ -188,7 +189,7 @@ pub(crate) fn gather_d(
         symmetric,
     } = of;
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
-    let tables = tables(alpha, beta, space);
+    let tables = tables(gpu.stream(), alpha, beta, space);
     let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
     #[expect(
         clippy::cast_possible_truncation,
@@ -212,15 +213,15 @@ pub(crate) fn gather_d(
             n,
             string_count(alpha),
             string_count(beta),
-            links_a.as_ptr(),
+            links_a.as_ptr().on(gpu.stream()),
             per(alpha),
-            links_b.as_ptr(),
+            links_b.as_ptr().on(gpu.stream()),
             per(beta),
             at,
             row_begin,
             row_count,
             scale_off_diagonal,
-            c.as_ptr(),
+            c.as_ptr().on(gpu.stream()),
             d,
         )
     };
@@ -265,7 +266,7 @@ pub(crate) fn sigma_from_g(
     sigma: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let sigma = write_address(sigma);
+    let sigma = write_address(sigma, gpu.stream());
     let Sector {
         n,
         alpha,
@@ -273,7 +274,7 @@ pub(crate) fn sigma_from_g(
         symmetric,
     } = of;
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
-    let tables = tables(alpha, beta, space);
+    let tables = tables(gpu.stream(), alpha, beta, space);
     let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
     #[expect(
         clippy::cast_possible_truncation,
@@ -293,14 +294,14 @@ pub(crate) fn sigma_from_g(
             n,
             string_count(alpha),
             string_count(beta),
-            links_a.as_ptr(),
+            links_a.as_ptr().on(gpu.stream()),
             per(alpha),
-            links_b.as_ptr(),
+            links_b.as_ptr().on(gpu.stream()),
             per(beta),
             at,
             e_core,
-            c.as_ptr(),
-            g.as_ptr(),
+            c.as_ptr().on(gpu.stream()),
+            g.as_ptr().on(gpu.stream()),
             sigma,
         )
     };
@@ -343,7 +344,7 @@ pub(crate) fn gather_d_strings(
     d: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let d = write_address(d);
+    let d = write_address(d, gpu.stream());
     let Sector {
         n,
         alpha,
@@ -378,15 +379,15 @@ pub(crate) fn gather_d_strings(
             n,
             string_count(alpha),
             string_count(beta),
-            links_a.as_ptr(),
+            links_a.as_ptr().on(gpu.stream()),
             per(alpha),
-            links_b.as_ptr(),
+            links_b.as_ptr().on(gpu.stream()),
             per(beta),
             first,
             count,
             row_begin,
             row_count,
-            c.as_ptr(),
+            c.as_ptr().on(gpu.stream()),
             d,
         )
     };
@@ -428,7 +429,7 @@ pub(crate) fn sigma_from_g_strings(
     sigma: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let sigma = write_address(sigma);
+    let sigma = write_address(sigma, gpu.stream());
     let Sector {
         n,
         alpha,
@@ -458,15 +459,15 @@ pub(crate) fn sigma_from_g_strings(
             n,
             string_count(alpha),
             string_count(beta),
-            links_a.as_ptr(),
+            links_a.as_ptr().on(gpu.stream()),
             per(alpha),
-            links_b.as_ptr(),
+            links_b.as_ptr().on(gpu.stream()),
             per(beta),
             first,
             count,
             e_core,
-            c.as_ptr(),
-            g.as_ptr(),
+            c.as_ptr().on(gpu.stream()),
+            g.as_ptr().on(gpu.stream()),
             sigma,
         )
     };
@@ -497,7 +498,7 @@ pub(crate) fn gather_d_pivots(
     d: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let d = write_address(d);
+    let d = write_address(d, gpu.stream());
     let Pivots { n, set, tables } = of;
     let links = set.replacements();
     #[expect(
@@ -519,13 +520,13 @@ pub(crate) fn gather_d_pivots(
             gpu.stream().raw(),
             n,
             string_count(set),
-            links.as_ptr(),
+            links.as_ptr().on(gpu.stream()),
             per(set),
             n_pivots,
-            tables.pivots.as_ptr(),
+            tables.pivots.as_ptr().on(gpu.stream()),
             row_begin,
             row_count,
-            c.as_ptr(),
+            c.as_ptr().on(gpu.stream()),
             d,
         )
     };
@@ -565,7 +566,7 @@ pub(crate) fn sigma_from_g_pivots(
     sigma: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let sigma = write_address(sigma);
+    let sigma = write_address(sigma, gpu.stream());
     let Pivots { n, set, tables } = of;
     let links = set.replacements();
     #[expect(
@@ -592,19 +593,19 @@ pub(crate) fn sigma_from_g_pivots(
             gpu.stream().raw(),
             n,
             string_count(set),
-            links.as_ptr(),
+            links.as_ptr().on(gpu.stream()),
             per(set),
             rows,
-            tables.rows.as_ptr(),
+            tables.rows.as_ptr().on(gpu.stream()),
             pivots,
-            tables.pivots.as_ptr(),
+            tables.pivots.as_ptr().on(gpu.stream()),
             patterns,
-            tables.patterns.as_ptr(),
+            tables.patterns.as_ptr().on(gpu.stream()),
             entries,
-            tables.entries.as_ptr(),
+            tables.entries.as_ptr().on(gpu.stream()),
             e_core,
-            c.as_ptr(),
-            g.as_ptr(),
+            c.as_ptr().on(gpu.stream()),
+            g.as_ptr().on(gpu.stream()),
             sigma,
         )
     };
@@ -638,10 +639,15 @@ pub(crate) fn diagonal(
     diagonal: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let diagonal = write_address(diagonal);
+    let diagonal = write_address(diagonal, gpu.stream());
     let Sector { n, alpha, beta, .. } = of;
     let (strings_a, strings_b) = (alpha.strings(), beta.strings());
-    let tables = tables(alpha, beta, space.map(|k| Spaces { rows: k, read: k }));
+    let tables = tables(
+        gpu.stream(),
+        alpha,
+        beta,
+        space.map(|k| Spaces { rows: k, read: k }),
+    );
     let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
     #[expect(
         clippy::cast_possible_truncation,
@@ -661,11 +667,11 @@ pub(crate) fn diagonal(
             n,
             string_count(alpha),
             string_count(beta),
-            strings_a.as_ptr(),
-            strings_b.as_ptr(),
+            strings_a.as_ptr().on(gpu.stream()),
+            strings_b.as_ptr().on(gpu.stream()),
             at,
             e_core,
-            terms.as_ptr(),
+            terms.as_ptr().on(gpu.stream()),
             diagonal,
         )
     };
@@ -690,7 +696,7 @@ pub(crate) fn unpack_rdm1(
     gamma: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let gamma = write_address(gamma);
+    let gamma = write_address(gamma, gpu.stream());
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
@@ -700,7 +706,14 @@ pub(crate) fn unpack_rdm1(
     // SAFETY: `packed` holds the n (n + 1) / 2 pairs and `gamma` n²
     // doubles (the contracts); `gamma` has no other user until the work
     // enqueued here finishes, so it is apart from `packed`.
-    let launch = || unsafe { fb_ci_unpack_rdm1(gpu.stream().raw(), n, packed.as_ptr(), gamma) };
+    let launch = || unsafe {
+        fb_ci_unpack_rdm1(
+            gpu.stream().raw(),
+            n,
+            packed.as_ptr().on(gpu.stream()),
+            gamma,
+        )
+    };
     launch_status("fb_ci_unpack_rdm1", launch)
 }
 
@@ -728,7 +741,7 @@ pub fn unpack(
     y: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let y = write_address(y);
+    let y = write_address(y, gpu.stream());
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
@@ -738,7 +751,15 @@ pub fn unpack(
     // SAFETY: `x` holds the k packed and `y` the k full vectors (the
     // contracts); `y` has no other user until the work enqueued here
     // finishes, so it is apart from `x`.
-    let launch = || unsafe { fb_ci_unpack(gpu.stream().raw(), n_strings, k, x.as_ptr(), y) };
+    let launch = || unsafe {
+        fb_ci_unpack(
+            gpu.stream().raw(),
+            n_strings,
+            k,
+            x.as_ptr().on(gpu.stream()),
+            y,
+        )
+    };
     launch_status("fb_ci_unpack", launch)
 }
 
@@ -768,7 +789,7 @@ pub fn pack(
     y: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let y = write_address(y);
+    let y = write_address(y, gpu.stream());
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
@@ -778,6 +799,14 @@ pub fn pack(
     // SAFETY: `x` holds the k full and `y` the k packed vectors (the
     // contracts); `y` has no other user until the work enqueued here
     // finishes, so it is apart from `x`.
-    let launch = || unsafe { fb_ci_pack(gpu.stream().raw(), n_strings, k, x.as_ptr(), y) };
+    let launch = || unsafe {
+        fb_ci_pack(
+            gpu.stream().raw(),
+            n_strings,
+            k,
+            x.as_ptr().on(gpu.stream()),
+            y,
+        )
+    };
     launch_status("fb_ci_pack", launch)
 }

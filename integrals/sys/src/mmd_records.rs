@@ -197,8 +197,8 @@ pub fn mmd_records<'s, H: HostSlice<i32>>(
     check_tables(&tables, n_shell, n_prim, n_pairs, n_rec);
     let len = tables.len();
     let uploaded = stream.upload(&mut part_mut(tables_dev, 0, len), tables)?;
-    let int = tables_dev.as_ptr();
-    let shell = shells.as_ptr();
+    let int = tables_dev.as_ptr().on(stream);
+    let shell = shells.as_ptr().on(stream);
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
@@ -219,9 +219,9 @@ pub fn mmd_records<'s, H: HostSlice<i32>>(
         ao_offset: int.wrapping_add(ao_offset_at(n_shell)),
         rank: int.wrapping_add(rank_at(n_shell)),
     };
-    let f = write_address(f64_fields);
+    let f = write_address(f64_fields, stream);
     let fd = |k: usize| f.wrapping_add(k * n_rec);
-    let i = write_address(i32_fields);
+    let i = write_address(i32_fields, stream);
     let fi = |k: usize| i.wrapping_add(k * n_rec);
     let out = fb_primitive_pair_records {
         zeta: fd(0),
@@ -274,17 +274,19 @@ pub fn mmd_records<'s, H: HostSlice<i32>>(
 pub(crate) const VIEW_FIELDS: usize = 11;
 
 /// Class `(la, lb)`'s view of `n_rec` records laid out as [`mmd_records`]
-/// writes them, field `k` of record `r` at `k n_rec + r`: its
+/// writes them, for a launch on `stream`, field `k` of record `r` at
+/// `k n_rec + r`: its
 /// [`VIEW_FIELDS`] fields pointed into `records`, every other pointer null.
 /// The pointers are formed, never read, here: a caller's contracts put the
 /// fields inside `records`, and `n_rec` inside an `i32`.
 pub(crate) fn class_view(
+    stream: &Stream,
     la: i32,
     lb: i32,
     n_rec: usize,
     records: &impl DeviceSlice<f64>,
 ) -> fb_primitive_pair_class_view {
-    let rec = records.as_ptr();
+    let rec = records.as_ptr().on(stream);
     let field = |k: usize| rec.wrapping_add(k * n_rec);
     #[expect(
         clippy::cast_possible_truncation,
@@ -359,7 +361,7 @@ pub fn record_bound(
     records: &impl DeviceSlice<f64>,
     bound: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    let view = class_view(la, lb, n_rec, records);
+    let view = class_view(stream, la, lb, n_rec, records);
     let _current = ScopedDevice::new(stream.physical());
     // SAFETY: the view's eleven fields are runs of n_rec doubles inside
     // records, of which the kernel reads zeta, P - A, P - B and s, and
@@ -368,7 +370,8 @@ pub fn record_bound(
     // no index; bound has no other user until the enqueued work finishes
     // (DeviceSliceMut's promise); the view is a host value read before the
     // call returns, which only enqueues.
-    let launch = || unsafe { fb_ordered_pair_bound(stream.raw(), &view, write_address(bound)) };
+    let launch =
+        || unsafe { fb_ordered_pair_bound(stream.raw(), &view, write_address(bound, stream)) };
     launch_status(&format!("fb_ordered_pair_bound ({la}, {lb})"), launch)
 }
 

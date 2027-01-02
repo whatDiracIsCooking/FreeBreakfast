@@ -65,7 +65,7 @@ pub(super) fn eight(classes: Vec<ClassEnergy>) -> Result<ClassEnergies> {
 
 /// Whether two device views are one: the same start and length.
 fn same(a: Part<'_, f64>, b: Part<'_, f64>) -> bool {
-    std::ptr::eq(a.as_ptr(), b.as_ptr()) && a.len() == b.len()
+    a.as_ptr().addr() == b.as_ptr().addr() && a.len() == b.len()
 }
 
 /// n, when `pairs` is n × n for some n ≥ 1, some entry is given and every

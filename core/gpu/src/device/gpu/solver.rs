@@ -127,10 +127,10 @@ impl GpuResources {
         )]
         let n = n as i32;
         let (a, w, work, info) = (
-            write_address(a),
-            write_address(w),
-            write_address(work),
-            write_address(info),
+            write_address(a, self.stream()),
+            write_address(w, self.stream()),
+            write_address(work, self.stream()),
+            write_address(info, self.stream()),
         );
         // SAFETY: A, w and info cover their extents by the contracts, the
         // work at least the query's lwork, checked above, each until the

@@ -14,7 +14,7 @@ use fb_core::{eq, le};
 use crate::budget::lease::Span;
 use crate::budget::raw::RawBuf;
 use crate::budget::tenant::{DeviceTenant, PinnedTenant, Tenancy, carve};
-use crate::device::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut};
+use crate::device::{DevicePtr, DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut};
 
 mod sealed {
     pub trait Sealed {}
@@ -167,13 +167,14 @@ impl<T: Plain> DeviceBuf<T> {
 // tenant writes it meanwhile.
 unsafe impl<T> DeviceSlice<T> for DeviceBuf<T> {
     #[track_caller]
-    fn as_ptr(&self) -> *const T {
+    fn as_ptr(&self) -> DevicePtr<T> {
         // A `match`, not `map_or`: a closure is not `#[track_caller]`, and
         // the refusal would be located here.
-        match &self.raw {
+        let raw = match &self.raw {
             Some(t) => t.base(self.bytes(), "device buffer").cast_const().cast(),
             None => std::ptr::null(),
-        }
+        };
+        DevicePtr::new(raw, self)
     }
     fn len(&self) -> usize {
         allocated(self.raw.as_ref(), self.len)
@@ -188,10 +189,11 @@ unsafe impl<T> DeviceSlice<T> for DeviceBuf<T> {
 // in `as_ptr` first, at its caller's line.
 #[contract_trait]
 unsafe impl<T> DeviceSliceMut<T> for DeviceBuf<T> {
-    fn as_mut_ptr(&mut self) -> *mut T {
-        self.raw.as_ref().map_or(std::ptr::null_mut(), |t| {
+    fn as_mut_ptr(&mut self) -> DevicePtr<T> {
+        let raw = self.raw.as_ref().map_or(std::ptr::null_mut(), |t| {
             t.base(self.bytes(), "device buffer").cast()
-        })
+        });
+        DevicePtr::new(raw, self)
     }
 }
 

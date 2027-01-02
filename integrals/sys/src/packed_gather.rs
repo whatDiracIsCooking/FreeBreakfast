@@ -225,7 +225,7 @@ pub fn packed_gather<D: DeviceSlice<i32>, T: Gathered>(
     slab: &mut impl DeviceSliceMut<T>,
 ) -> Status {
     let (stream, n_ao, n_columns) = (tables.stream, tables.n_ao, tables.n_columns);
-    let rows = tables.dev.as_ptr();
+    let rows = tables.dev.as_ptr().on(stream);
     let _current = ScopedDevice::new(stream.physical());
     #[expect(
         clippy::cast_possible_truncation,
@@ -251,9 +251,9 @@ pub fn packed_gather<D: DeviceSlice<i32>, T: Gathered>(
             b as i32,
             rows,
             rows.wrapping_add(n_columns),
-            weights.as_ptr(),
-            packed.as_ptr(),
-            write_address(slab),
+            weights.as_ptr().on(stream),
+            packed.as_ptr().on(stream),
+            write_address(slab, stream),
         )
     };
     launch_status(T::NAME, launch)

@@ -165,11 +165,11 @@ pub fn three_center_hessian_class<'s, H: HostSlice<i32>>(
     check_cells(KERNEL, &cells, &extents);
     let len = cells.len();
     let uploaded = stream.upload(&mut part_mut(cells_dev, 0, len), cells)?;
-    let rec = records.as_ptr();
+    let rec = records.as_ptr().on(stream);
     let view = crate::fb_primitive_pair_class_view {
         ea: rec.wrapping_add(11 * n_rec),
         eb: rec.wrapping_add(12 * n_rec),
-        ..class_view(la, lb, n_rec, records)
+        ..class_view(stream, la, lb, n_rec, records)
     };
     let _current = ScopedDevice::new(stream.physical());
     #[expect(
@@ -195,15 +195,15 @@ pub fn three_center_hessian_class<'s, H: HostSlice<i32>>(
             &view,
             lp,
             n_aux_rec as i32,
-            aux.as_ptr(),
+            aux.as_ptr().on(stream),
             n_cell as i32,
-            cells_dev.as_ptr(),
+            cells_dev.as_ptr().on(stream),
             n_ao as i32,
             n_aux as i32,
             n_atom as i32,
             n_dens as i32,
-            gamma.as_ptr(),
-            write_address(h),
+            gamma.as_ptr().on(stream),
+            write_address(h, stream),
         )
     };
     launch_status(&format!("{KERNEL} ({la}, {lb}, {lp})"), launch)?;

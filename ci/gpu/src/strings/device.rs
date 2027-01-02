@@ -264,8 +264,8 @@ impl<'a> DeviceStringSet<'a> {
         self.space.map(|(_, _, dimension)| dimension)
     }
 
-    /// The tables a launch over this copy's space reads, this copy the α
-    /// set and `beta` the β one (the same copy for one set of both spins):
+    /// The tables a launch on `stream` over this copy's space reads, this
+    /// copy the α set and `beta` the β one (the same copy for one set of both spins):
     /// its rows over the space (`rows` 0) or the extended space (1), and
     /// the vector it reads through the links over the space (`read` 0) or
     /// the extended space (1). `None` after a plain
@@ -273,6 +273,7 @@ impl<'a> DeviceStringSet<'a> {
     /// copy's and `beta`'s device memory, live while both are.
     pub(crate) fn space(
         &self,
+        stream: &Stream,
         beta: &DeviceStringSet,
         rows: usize,
         read: usize,
@@ -294,6 +295,7 @@ impl<'a> DeviceStringSet<'a> {
             if set.classes > 1 {
                 part(&set.table, set.count * (1 + set.per), words(set))
                     .as_ptr()
+                    .on(stream)
                     .cast::<u8>()
             } else {
                 std::ptr::null()
@@ -325,12 +327,13 @@ impl<'a> DeviceStringSet<'a> {
             beta_classes: classes(beta),
             n_classes_alpha,
             n_classes_beta,
-            row_pairs: blocks_of(rows).as_ptr().cast::<i32>(),
+            row_pairs: blocks_of(rows).as_ptr().on(stream).cast::<i32>(),
             n_row_pairs,
             row_dimension,
-            read_pairs: blocks_of(read).as_ptr().cast::<i32>(),
+            read_pairs: blocks_of(read).as_ptr().on(stream).cast::<i32>(),
             read_lookup: blocks_of(read)
                 .as_ptr()
+                .on(stream)
                 .cast::<i32>()
                 .wrapping_add(BLOCK_WORDS * self.pairs),
             n_read_pairs,

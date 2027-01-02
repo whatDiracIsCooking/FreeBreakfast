@@ -101,7 +101,7 @@ pub fn unpack_lower_batch(
     offset: usize,
 ) -> Status {
     let _current = ScopedDevice::new(stream.physical());
-    let target = write_address(out).wrapping_add(offset);
+    let target = write_address(out, stream).wrapping_add(offset);
     // A stride past i64 is one a dimension of 1 never multiplies (a used
     // one is under the block's reach, a slice's length), so it is clamped;
     // m is at most packed's length when d is positive, so the cast is exact
@@ -124,7 +124,7 @@ pub fn unpack_lower_batch(
             stream.raw(),
             count,
             order,
-            packed.as_ptr(),
+            packed.as_ptr().on(stream),
             s_r,
             s_p,
             s_q,

@@ -67,7 +67,7 @@ pub fn dress(
         i64::try_from(t.1).map_err(past)?,
     );
     let _current = ScopedDevice::new(gpu.physical());
-    let bt = write_address(bt);
+    let bt = write_address(bt, gpu.stream());
     // SAFETY: `b` and `bt` hold m n² doubles and `t` its n_vir rows of
     // n_act at ld_t (the contracts), so the kernels' reads and writes stay
     // inside them. `bt` has no other user until the work enqueued here
@@ -81,9 +81,9 @@ pub fn dress(
             fi,
             oi,
             vi,
-            t.0.as_ptr(),
+            t.0.as_ptr().on(gpu.stream()),
             ld_t,
-            b.as_ptr(),
+            b.as_ptr().on(gpu.stream()),
             bt,
         )
     };

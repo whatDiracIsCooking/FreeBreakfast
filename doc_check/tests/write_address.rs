@@ -256,7 +256,7 @@ fn the_scan_sees_each_form() {
     }
     let clean = [
         // Through the function the rule asks for.
-        "fn f(x: &mut impl DeviceSliceMut<f64>) {\n    let _ = write_address(x);\n}",
+        "fn f(x: &mut impl DeviceSliceMut<f64>) {\n    let _ = write_address(x, stream);\n}",
         // A host end, by its own trait or a generic it bounds.
         "fn f<H: HostSliceMut<i32>>(h: &mut H) {\n    let _ = h.as_mut_ptr();\n}",
         // The host half of a tuple whose other half is a device end.

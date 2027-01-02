@@ -408,7 +408,7 @@ impl GpuResources {
         mut workspace: impl DeviceSliceMut<u8> + Send + 'static,
     ) -> Status {
         let _current = self.current();
-        let ptr = write_address(&mut workspace).cast::<c_void>();
+        let ptr = write_address(&mut workspace, self.stream()).cast::<c_void>();
         // SAFETY: `workspace` is its length of this GPU's device memory with
         // no other user for as long as it is borrowed, and it is kept below
         // until the drop, which syncs the stream and destroys the handle

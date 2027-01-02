@@ -58,15 +58,27 @@ pub fn diis_solve(
     let [m, ld, newest] = [m, ld, newest].map(|x| i32::try_from(x).map_or(bound, |x| x.min(bound)));
     let stream = gpu.stream();
     let _current = ScopedDevice::new(stream.physical());
-    let (coeff, singular) = (write_address(coeff), write_address(singular));
+    let (coeff, singular) = (
+        write_address(coeff, stream),
+        write_address(singular, stream),
+    );
     // SAFETY: the guard's stream is live; gram covers the m × m Gram at
     // ld, coeff m doubles and singular one flag, by the contracts, each
     // until the enqueued work finishes and the two written ones their
     // memory's only users (DeviceSliceMut's promise); m, ld and newest
     // are at most the bound, an i32, and the launcher refuses any the
     // kernel cannot take before it reads a pointer.
-    let launch =
-        || unsafe { fb_diis_solve(stream.raw(), m, ld, newest, gram.as_ptr(), coeff, singular) };
+    let launch = || unsafe {
+        fb_diis_solve(
+            stream.raw(),
+            m,
+            ld,
+            newest,
+            gram.as_ptr().on(stream),
+            coeff,
+            singular,
+        )
+    };
     launch_status("fb_diis_solve", launch)
 }
 
@@ -123,9 +135,9 @@ pub fn ediis_solve(
     let stream = gpu.stream();
     let _current = ScopedDevice::new(stream.physical());
     let (coeff, ediis, model) = (
-        write_address(coeff),
-        write_address(ediis),
-        write_address(model),
+        write_address(coeff, stream),
+        write_address(ediis, stream),
+        write_address(model, stream),
     );
     // SAFETY: the guard's stream is live; energies covers m doubles,
     // traces and gram the m × m at ld, coeff and ediis m doubles and model
@@ -140,9 +152,9 @@ pub fn ediis_solve(
             m,
             ld,
             newest,
-            energies.as_ptr(),
-            traces.as_ptr(),
-            gram.as_ptr(),
+            energies.as_ptr().on(stream),
+            traces.as_ptr().on(stream),
+            gram.as_ptr().on(stream),
             scale,
             cdiis_below,
             ediis_above,

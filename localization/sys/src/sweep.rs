@@ -191,10 +191,10 @@ where
             n_atoms_i,
             n_occ_i,
             ld_i,
-            c.as_ptr(),
-            w.as_ptr(),
-            offsets_dev.as_ptr(),
-            write_address(pops),
+            c.as_ptr().on(stream),
+            w.as_ptr().on(stream),
+            offsets_dev.as_ptr().on(stream),
+            write_address(pops, stream),
         )
     };
     launch_status("fb_pm_populations", launch)?;
@@ -296,16 +296,19 @@ pub fn pm_sweep<D: DeviceSliceMut<i32>>(
         reason = "pm_sweep's contracts, and pm_schedule's on the schedule's n_occ"
     )]
     let (n_atoms_i, n_occ_i, n_pairs) = (n_atoms as i32, n_occ as i32, (m / 2) as i32);
-    let (mut q_in, mut q_out) = (write_address(pops), write_address(pops_pong));
-    let (mut u_in, mut u_out) = (write_address(u), write_address(u_pong));
+    let (mut q_in, mut q_out) = (
+        write_address(pops, stream),
+        write_address(pops_pong, stream),
+    );
+    let (mut u_in, mut u_out) = (write_address(u, stream), write_address(u_pong, stream));
     let (cos, sin, partner) = (
-        write_address(angles.cos),
-        write_address(angles.sin),
-        write_address(angles.partner),
+        write_address(angles.cos, stream),
+        write_address(angles.sin, stream),
+        write_address(angles.partner, stream),
     );
     let _current = ScopedDevice::new(stream.physical());
     for round in 0..m - 1 {
-        let pairs = schedule.dev.as_ptr().wrapping_add(round * m);
+        let pairs = schedule.dev.as_ptr().on(stream).wrapping_add(round * m);
         // SAFETY: the tensors are n_atoms n_occ² doubles and the angles
         // n_occ each (the contracts, the product an i32); pairs is round
         // `round` of the schedule, m entries inside its (m - 1) m, which
@@ -403,8 +406,8 @@ pub fn pm_functional(
             exponent,
             n_atoms_i,
             n_occ_i,
-            pops.as_ptr(),
-            write_address(out),
+            pops.as_ptr().on(stream),
+            write_address(out, stream),
         )
     };
     launch_status("fb_pm_functional", launch)

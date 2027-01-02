@@ -49,7 +49,7 @@ pub(crate) fn fdm2_adjoint(
     dm3_total_bar: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let dm3_total_bar = write_address(dm3_total_bar);
+    let dm3_total_bar = write_address(dm3_total_bar, gpu.stream());
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
@@ -63,10 +63,10 @@ pub(crate) fn fdm2_adjoint(
         fb_ci_rdm3_fdm2_adjoint(
             gpu.stream().raw(),
             n,
-            eri.as_ptr(),
-            fdm2_ca_bar.as_ptr(),
-            fdm2_ac_bar.as_ptr(),
-            dm3_bar.as_ptr(),
+            eri.as_ptr().on(gpu.stream()),
+            fdm2_ca_bar.as_ptr().on(gpu.stream()),
+            fdm2_ac_bar.as_ptr().on(gpu.stream()),
+            dm3_bar.as_ptr().on(gpu.stream()),
             dm3_total_bar,
         )
     };
@@ -100,7 +100,7 @@ pub(crate) fn eri_adjoint(
     eri_bar: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let eri_bar = write_address(eri_bar);
+    let eri_bar = write_address(eri_bar, gpu.stream());
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
@@ -114,10 +114,10 @@ pub(crate) fn eri_adjoint(
         fb_ci_rdm3_eri_adjoint(
             gpu.stream().raw(),
             n,
-            dm3.as_ptr(),
-            fdm2_ca_bar.as_ptr(),
-            fdm2_ac_bar.as_ptr(),
-            consume_bar.as_ptr(),
+            dm3.as_ptr().on(gpu.stream()),
+            fdm2_ca_bar.as_ptr().on(gpu.stream()),
+            fdm2_ac_bar.as_ptr().on(gpu.stream()),
+            consume_bar.as_ptr().on(gpu.stream()),
             eri_bar,
         )
     };
@@ -173,8 +173,8 @@ pub(crate) fn gather_adjoint<Y: DeviceSliceMut<f64>>(
         count: width,
     } = *span;
     let _current = ScopedDevice::new(gpu.physical());
-    let r_y = write_address(r_y);
-    let l2_y = l2_y.map_or(r_y, |y| write_address(y));
+    let r_y = write_address(r_y, gpu.stream());
+    let l2_y = l2_y.map_or(r_y, |y| write_address(y, gpu.stream()));
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
     #[expect(
         clippy::cast_possible_truncation,
@@ -197,14 +197,14 @@ pub(crate) fn gather_adjoint<Y: DeviceSliceMut<f64>>(
             n,
             string_count(alpha),
             string_count(beta),
-            links_a.as_ptr(),
+            links_a.as_ptr().on(gpu.stream()),
             per(alpha),
-            links_b.as_ptr(),
+            links_b.as_ptr().on(gpu.stream()),
             per(beta),
             begin,
             width,
-            r_bar.as_ptr(),
-            l2_bar.as_ptr(),
+            r_bar.as_ptr().on(gpu.stream()),
+            l2_bar.as_ptr().on(gpu.stream()),
             r_y,
             l2_y,
         )
@@ -233,7 +233,7 @@ pub(crate) fn mirror(
     y: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let y = write_address(y);
+    let y = write_address(y, gpu.stream());
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
@@ -276,7 +276,7 @@ pub(crate) fn gather_phi_adjoint(
     c_bar: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let c_bar = write_address(c_bar);
+    let c_bar = write_address(c_bar, gpu.stream());
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
     #[expect(
         clippy::cast_possible_truncation,
@@ -297,11 +297,11 @@ pub(crate) fn gather_phi_adjoint(
             n,
             string_count(alpha),
             string_count(beta),
-            links_a.as_ptr(),
+            links_a.as_ptr().on(gpu.stream()),
             per(alpha),
-            links_b.as_ptr(),
+            links_b.as_ptr().on(gpu.stream()),
             per(beta),
-            phi_bar.as_ptr(),
+            phi_bar.as_ptr().on(gpu.stream()),
             c_bar,
         )
     };
@@ -355,8 +355,8 @@ pub(crate) fn gather_b_adjoint(
         count: width,
     } = *span;
     let _current = ScopedDevice::new(gpu.physical());
-    let c_bar = write_address(c_bar);
-    let phi_tilde_bar = write_address(phi_tilde_bar);
+    let c_bar = write_address(c_bar, gpu.stream());
+    let phi_tilde_bar = write_address(phi_tilde_bar, gpu.stream());
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
     #[expect(
         clippy::cast_possible_truncation,
@@ -379,13 +379,13 @@ pub(crate) fn gather_b_adjoint(
             n,
             string_count(alpha),
             string_count(beta),
-            links_a.as_ptr(),
+            links_a.as_ptr().on(gpu.stream()),
             per(alpha),
-            links_b.as_ptr(),
+            links_b.as_ptr().on(gpu.stream()),
             per(beta),
             begin,
             width,
-            b_bar.as_ptr(),
+            b_bar.as_ptr().on(gpu.stream()),
             c_bar,
             phi_tilde_bar,
         )
@@ -443,7 +443,7 @@ pub(crate) fn gather_l2_adjoint(
         count: width,
     } = *span;
     let _current = ScopedDevice::new(gpu.physical());
-    let phi_bar = write_address(phi_bar);
+    let phi_bar = write_address(phi_bar, gpu.stream());
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
@@ -463,11 +463,11 @@ pub(crate) fn gather_l2_adjoint(
             n,
             string_count(alpha),
             string_count(beta),
-            index.alpha.as_ptr(),
-            index.beta.as_ptr(),
+            index.alpha.as_ptr().on(gpu.stream()),
+            index.beta.as_ptr().on(gpu.stream()),
             begin,
             width,
-            l2_bar.as_ptr(),
+            l2_bar.as_ptr().on(gpu.stream()),
             phi_bar,
         )
     };
@@ -507,7 +507,10 @@ pub(crate) fn rebuild_adjoint(
     y_bar: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let (out_bar, y_bar) = (write_address(out_bar), write_address(y_bar));
+    let (out_bar, y_bar) = (
+        write_address(out_bar, gpu.stream()),
+        write_address(y_bar, gpu.stream()),
+    );
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
@@ -524,7 +527,7 @@ pub(crate) fn rebuild_adjoint(
             n,
             tensors,
             block,
-            x_bar.as_ptr(),
+            x_bar.as_ptr().on(gpu.stream()),
             out_bar,
             y_bar,
         )
@@ -565,7 +568,10 @@ pub(crate) fn traced_dm2_adjoint(
     dm1_bar: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let (out_bar, dm1_bar) = (write_address(out_bar), write_address(dm1_bar));
+    let (out_bar, dm1_bar) = (
+        write_address(out_bar, gpu.stream()),
+        write_address(dm1_bar, gpu.stream()),
+    );
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
@@ -582,7 +588,7 @@ pub(crate) fn traced_dm2_adjoint(
             n,
             electrons,
             tensors,
-            dm2_bar.as_ptr(),
+            dm2_bar.as_ptr().on(gpu.stream()),
             out_bar,
             dm1_bar,
         )
@@ -618,7 +624,7 @@ pub(crate) fn dm1_adjoint(
 ) -> Status {
     let Span { n, alpha, beta, .. } = *span;
     let _current = ScopedDevice::new(gpu.physical());
-    let y = write_address(y);
+    let y = write_address(y, gpu.stream());
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
     #[expect(
         clippy::cast_possible_truncation,
@@ -639,12 +645,12 @@ pub(crate) fn dm1_adjoint(
             n,
             string_count(alpha),
             string_count(beta),
-            links_a.as_ptr(),
+            links_a.as_ptr().on(gpu.stream()),
             per(alpha),
-            links_b.as_ptr(),
+            links_b.as_ptr().on(gpu.stream()),
             per(beta),
-            dm1_bar.as_ptr(),
-            v.as_ptr(),
+            dm1_bar.as_ptr().on(gpu.stream()),
+            v.as_ptr().on(gpu.stream()),
             y,
         )
     };

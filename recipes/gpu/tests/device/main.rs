@@ -35,6 +35,7 @@ mod jacobi;
 mod launch;
 mod linear_operator;
 mod orient_columns;
+mod other_device;
 mod pcg_flexible;
 mod symmetric;
 mod transpose;

@@ -93,7 +93,7 @@ pub fn pair_energies(
     pairs: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let pairs = write_address(pairs);
+    let pairs = write_address(pairs, gpu.stream());
     // SAFETY: `v` holds the block pair's (ni n_vir) × (nj n_vir) integrals,
     // `eps_occ` n_occ doubles and `eps_vir` n_vir, and `pairs` 2 n_occ²,
     // the blocks inside the n_occ orbitals (the contracts); `pairs` has no
@@ -109,9 +109,9 @@ pub fn pair_energies(
             at.ni,
             at.j0,
             at.nj,
-            v.as_ptr(),
-            eps_occ.as_ptr(),
-            eps_vir.as_ptr(),
+            v.as_ptr().on(gpu.stream()),
+            eps_occ.as_ptr().on(gpu.stream()),
+            eps_vir.as_ptr().on(gpu.stream()),
             pairs,
         )
     };
@@ -166,7 +166,7 @@ pub fn amplitudes(
     row: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let row = write_address(row);
+    let row = write_address(row, gpu.stream());
     // SAFETY: `row` holds the ni orbitals' n_occ tiles of n_vir² doubles,
     // `eps_occ` n_occ doubles and `eps_vir` n_vir, the blocks inside the
     // n_occ orbitals (the contracts); `row` has no other user until the
@@ -181,8 +181,8 @@ pub fn amplitudes(
             at.ni,
             at.j0,
             at.nj,
-            eps_occ.as_ptr(),
-            eps_vir.as_ptr(),
+            eps_occ.as_ptr().on(gpu.stream()),
+            eps_vir.as_ptr().on(gpu.stream()),
             row,
         )
     };
@@ -239,9 +239,12 @@ pub fn combine_tiles<E: DeviceSlice<f64>>(
     row: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let row = write_address(row);
+    let row = write_address(row, gpu.stream());
     let (eps_occ, eps_vir) = match energies {
-        Some((eps_occ, eps_vir)) => (eps_occ.as_ptr(), eps_vir.as_ptr()),
+        Some((eps_occ, eps_vir)) => (
+            eps_occ.as_ptr().on(gpu.stream()),
+            eps_vir.as_ptr().on(gpu.stream()),
+        ),
         None => (std::ptr::null(), std::ptr::null()),
     };
     // SAFETY: `row` holds the ni orbitals' n_occ tiles of n_vir² doubles,
@@ -306,7 +309,7 @@ pub fn density_factors(
     tiles: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let tiles = write_address(tiles);
+    let tiles = write_address(tiles, gpu.stream());
     // SAFETY: `tiles` holds n_tiles tiles of n_vir² doubles (the
     // contract), with no other user until the work enqueued here finishes
     // (DeviceSliceMut's promise), on the guard's live stream.

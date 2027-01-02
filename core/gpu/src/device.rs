@@ -92,7 +92,7 @@ pub use range::Range;
 pub use ring::Ring;
 pub(crate) use slice::device_of;
 pub use slice::{
-    DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Part, PartMut, part, part_mut,
+    DevicePtr, DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Part, PartMut, part, part_mut,
     split_at_mut, write_address,
 };
 #[cfg(feature = "test-support")]

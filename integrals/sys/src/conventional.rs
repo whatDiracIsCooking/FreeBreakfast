@@ -600,9 +600,9 @@ pub fn conventional_eri_class<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
     }
     let len = tables.len();
     let uploaded = stream.upload(&mut part_mut(tables_dev, 0, len), tables)?;
-    let bra_view = class_view(la, lb, n_brec, bra);
-    let ket_view = class_view(lc, ld, n_krec, ket);
-    let t = tables_dev.as_ptr();
+    let bra_view = class_view(stream, la, lb, n_brec, bra);
+    let ket_view = class_view(stream, lc, ld, n_krec, ket);
+    let t = tables_dev.as_ptr().on(stream);
     let _current = ScopedDevice::new(stream.physical());
     #[expect(
         clippy::cast_possible_truncation,
@@ -635,11 +635,11 @@ pub fn conventional_eri_class<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
             n_task as i32,
             t.wrapping_add(PAIR_FIELDS * (n_bpair + n_kpair)),
             n_ao as i32,
-            pidx.dev.as_ptr(),
+            pidx.dev.as_ptr().on(stream),
             start as i32,
             (end - start) as i32,
             end as i32,
-            write_address(eri),
+            write_address(eri, stream),
         )
     };
     launch_status(&format!("{KERNEL} ({la}, {lb} | {lc}, {ld})"), launch)?;
@@ -757,9 +757,9 @@ pub fn conventional_eri_pass<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
     }
     let len = tables.len();
     let uploaded = stream.upload(&mut part_mut(tables_dev, 0, len), tables)?;
-    let bra_view = class_view(la, lb, n_brec, bra);
-    let ket_view = class_view(lc, ld, n_krec, ket);
-    let t = tables_dev.as_ptr();
+    let bra_view = class_view(stream, la, lb, n_brec, bra);
+    let ket_view = class_view(stream, lc, ld, n_krec, ket);
+    let t = tables_dev.as_ptr().on(stream);
     let _current = ScopedDevice::new(stream.physical());
     #[expect(
         clippy::cast_possible_truncation,
@@ -795,12 +795,12 @@ pub fn conventional_eri_pass<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
             t.wrapping_add(PAIR_FIELDS * (n_bpair + n_kpair)),
             t.wrapping_add(PAIR_FIELDS * (n_bpair + n_kpair) + TASK_FIELDS * n_task),
             n_ao as i32,
-            pidx.dev.as_ptr(),
+            pidx.dev.as_ptr().on(stream),
             start as i32,
             (end - start) as i32,
             end as i32,
             pass.scale,
-            write_address(eri),
+            write_address(eri, stream),
         )
     };
     launch_status(&format!("{PASS_KERNEL} ({la}, {lb} | {lc}, {ld})"), launch)?;
