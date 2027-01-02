@@ -14,8 +14,9 @@ path = "src/bin/baseline.rs"
 fb-ci = { path = "../../ci/gpu" }
 # The error value.
 fb-core = { path = "../../core/host" }
-# The ledger, the budget's buffers, the stream and the BLAS guard.
-fb-core-gpu = { path = "../../core/gpu" }
+# The ledger and its lease made by hand (test-support), the budget's
+# buffers, the stream and the BLAS guard.
+fb-core-gpu = { path = "../../core/gpu", features = ["test-support"] }
 # A run's casscf_ci.npy.
 fb-io = { path = "../../io" }
 

@@ -179,8 +179,9 @@ jobs:
             --emitted "${{ steps.emitted.outputs.entry }}" \
             $(git ls-files '*.cu' '*.cuh' '*.h' ':!:deps/WarpWraps/**' \
               ':!:experimental/**')
-      # The workspace's format and lint: cargo +<pin> fmt --check, and clippy -D
-      # warnings over every member, the ones that link included, under
+      # The workspace's format and lint: cargo +<pin> fmt --check, clippy -D
+      # warnings, and cargo check of the libraries and binaries without the
+      # tests' features, over every member, the ones that link included, under
       # FB_RUST_DOC_ONLY=1 (devtools/test.py cargo-lint sets it), so it needs
       # no CMake step: the only gate of the workspace lints, the push gate's
       # tier 4 running none. The toolchain is docker/Dockerfile.base's

@@ -859,6 +859,18 @@ impl Ledger {
         out
     }
 
+    /// `step`'s lease, made by hand where a run's wrapper makes it: a test
+    /// build's alone (feature `test-support`).
+    ///
+    /// # Panics
+    /// As the wrapper's: on an open ledger, on a dry or refused budget, or
+    /// while a live lease is `step`'s or meets one of its regions.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn lease(&self, step: &str) -> Lease<'_> {
+        self.lend(step)
+    }
+
     /// `step`'s lease: its region of every scratch pool, for the length of one
     /// body. The wrapper makes it; a step is handed a reference.
     ///
@@ -869,7 +881,7 @@ impl Ledger {
     /// packed onto the same bytes, and one's lease is dropped before the
     /// other's is made.
     #[must_use]
-    pub fn lease(&self, step: &str) -> Lease<'_> {
+    pub(crate) fn lend(&self, step: &str) -> Lease<'_> {
         let pools = self.pools.get().expect("a lease is made after budget mode");
         let (mut regions, mut records) = (Vec::new(), Vec::new());
         for pool in pools {

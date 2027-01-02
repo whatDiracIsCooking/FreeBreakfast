@@ -464,7 +464,9 @@ borrows the ledger for one call, the body's or `write`'s, and what it
 carves borrows the lease, so no scratch can be stored in an `Output`. A
 span is neither `Copy` nor `Clone`, each carve is recorded, and one that
 meets scratch already carved panics, so two layouts over one region cannot hand out one byte
-twice; a step holds one lease at a time. `Ledger::lease` records each live
+twice; a step holds one lease at a time. Only the step wrapper leases:
+`Ledger::lend` is the crate's own, and the public `Ledger::lease` a test
+build's (`fb-core-gpu`'s `test-support` feature). `lend` records each live
 lease's regions and refuses, always on, one that meets another step's,
 naming both: two steps that share bytes are leased one after the other,
 which the DAG and the locks already hold every step to.

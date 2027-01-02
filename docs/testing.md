@@ -394,7 +394,7 @@ list".
 
 | Run | Tiers | Runs |
 |---|---|---|
-| **PR** (CI's `lint` and `link-free`; `test.py push`) | 1, 2, 3 in full (CI); 4 for the affected crates (push) | CI: `cargo test` of every link-free crate in debug, so every contract is on, and `cargo clippy --all-targets -D warnings` and `cargo doc` with `RUSTDOCFLAGS=-D warnings` over every member, the ones that link included. The push gate: every test of the affected crates that link a library, on the pusher's card ("Selecting GPU tiers in cargo", below). |
+| **PR** (CI's `lint` and `link-free`; `test.py push`) | 1, 2, 3 in full (CI); 4 for the affected crates (push) | CI: `cargo test` of every link-free crate in debug, so every contract is on, and `cargo clippy --all-targets -D warnings`, `cargo check --lib --bins` and `cargo doc` with `RUSTDOCFLAGS=-D warnings` over every member, the ones that link included. The push gate: every test of the affected crates that link a library, on the pusher's card ("Selecting GPU tiers in cargo", below). |
 | **Nightly** | 4 in full; performance | Every GPU case. A release build, so the timings it records are real ("Performance", below). |
 | **Weekly** | sanitizers, coverage, fuzz, mutants, 5 | compute-sanitizer `memcheck` over tier 4, doc-tests included ("Sanitizers", below). Line coverage merged over tiers 1 to 4 ("Coverage", below). Miri over tier 3, the crates that fit its budget ("Sanitizers", below). ASan and LSan over tier 4 on the pinned nightly toolchain ("Sanitizers", below). The fuzzers and property tests with their large case counts. `cargo-mutants` over tier 3. Tier 5 on a multi-GPU VM. |
 
@@ -447,11 +447,11 @@ table:
   CUDA run, since a bare HIP run has no stall watchdog.
 - **Format and lint are CI's `lint` job's, as for the kernel sources and
   Python.** `devtools/test.py cargo-lint` (`cargo +<pin> fmt --check` on
-  the pinned nightly toolchain, and `clippy` with warnings denied) runs
-  there beside clang-format, cmake-lint and ruff, and the commit hook
-  mirrors the seconds-long ones (the format check among them, not clippy;
-  "Gates", below). It builds
-  no native library, and needs none: its clippy runs over every member
+  the pinned nightly toolchain, `clippy` with warnings denied, and `cargo
+  check` of the libraries and binaries) runs there beside clang-format,
+  cmake-lint and ruff, and the commit hook mirrors the seconds-long ones
+  (the format check among them, not the other two; "Gates", below). It
+  builds no native library, and needs none: both run over every member
   under `FB_RUST_DOC_ONLY=1`, under which no build script links
   (`capi_dir.rs`), and a check build never links ("Gates", below).
   `rustfmt.toml` states the format, and `docs/style.md`'s Rust half the
@@ -500,6 +500,7 @@ being minutes. A `DIR` that is no directory is exit 2.
 | ruff check, shellcheck, the format check (ruff format, clang-format), cmake-lint, int-types, shared-mem, ceil-div | mirror | | ✓ `lint` |
 | `cargo +<pin> fmt --check`, on the pinned nightly toolchain | mirror (`cargo-lint --fmt-only`) | | ✓ `lint` (`cargo-lint`) |
 | clippy over every member, the crates that link included (`FB_RUST_DOC_ONLY=1`) | | | ✓ `lint` (`cargo-lint`) |
+| `cargo check --lib --bins` over every member, the same way: no library or binary needs a `test-support` feature | | | ✓ `lint` (`cargo-lint`) |
 | whitespace, end of file, YAML, TOML, merge markers, large files (pre-commit's own hooks) | mirror | | ✓ `lint` (each hook over every tracked file) |
 | the emitted kernels are the committed manifest's (`devtools/emit-kernels.py --verify`) | | | ✓ `lint` |
 | tiers 1 to 3 (`cargo test` over the link-free crates), and `cargo doc -D warnings` over every member (`FB_RUST_DOC_ONLY=1`) | | | ✓ `link-free` |
@@ -754,16 +755,20 @@ CI's `lint` job runs `devtools/test.py cargo-lint`: `cargo +<pin> fmt
 --all --check`, `<pin>` being `docker/Dockerfile.base`'s `RUST_NIGHTLY`,
 whose `rustfmt` the job installs (`rustfmt.toml`'s import options are
 unstable, so the stable `cargo fmt` is no gate),
-and `cargo clippy --workspace --all-targets -D warnings` over every member
-under `FB_RUST_DOC_ONLY=1`, the crates that link included: a check build
+`cargo clippy --workspace --all-targets -D warnings` and `cargo check
+--workspace --lib --bins` over every member under
+`FB_RUST_DOC_ONLY=1`, the crates that link included: a check build
 never links, and under the switch no build script needs the CMake build,
 so the hosted runner, with no CUDA toolkit, no ROCm and no
 `build-<backend>`, lints the whole workspace. It is the one gate of the
 workspace lints (`undocumented_unsafe_blocks`, `missing_panics_doc`,
 `missing_docs`, `clippy.toml`'s `disallowed_methods`, …) on every member.
+The check is of the build that ships: `--all-targets` turns on the
+dev-dependencies' `test-support` features, so clippy passes a library's call
+of an item only a test build has (`Ledger::lease`), and the check refuses it.
 At commit, a change to the
 workspace runs its mirror, `cargo-lint --fmt-only`, the format check
-alone; clippy builds, which is minutes, so it has no mirror. `Cargo.lock`
+alone; the other two build, which is minutes, so they have no mirror. `Cargo.lock`
 is tracked, and every one of those cargo calls but `cargo fmt` passes
 `--locked`, so a manifest change committed without its lock update fails
 the gate, loudly, as `uv sync --frozen` does for `uv.lock`.

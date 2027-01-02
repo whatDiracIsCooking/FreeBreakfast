@@ -42,7 +42,8 @@
 //! ledger.finish(&["a", "b"], &[vec![], vec![0]]).unwrap();
 //! assert!(ledger.regions().iter().all(|r| r.offset == 0 && r.bytes == 8192));
 //!
-//! // `a`'s run is lent its region, and carves its scratch from it.
+//! // `a`'s run is lent its region, by the wrapper (here by a test build's
+//! // `lease`), and carves its scratch from it.
 //! let lease = ledger.lease("a");
 //! let mut scratch = lease.pinned(0, span);
 //! scratch.fill(1.0);

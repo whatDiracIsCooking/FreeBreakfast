@@ -193,13 +193,14 @@ link-free: CI's `link-free` job, tiers 1 to 3: `cargo test` in debug over
   and logs to target/link-free.log. Needs no card. Reads no config.sh.
   Skips, exit 0, where cargo is absent, but fails under CI (CI set).
 
-cargo-lint: CI's lint job: `cargo +<pin> fmt --all --check`, and `cargo clippy
-  --workspace --all-targets -D warnings` over every member, the ones that
-  link included, under FB_RUST_DOC_ONLY=1: a check build links nothing, so
+cargo-lint: CI's lint job: `cargo +<pin> fmt --all --check`, `cargo clippy
+  --workspace --all-targets -D warnings` and `cargo check --workspace --lib
+  --bins`, the build without the tests' features, over every member, the ones
+  that link included, under FB_RUST_DOC_ONLY=1: a check build links nothing, so
   it needs no CMake build and no toolchain but cargo's. Reads no
-  config.sh. Its clippy passes --locked, as the gates' cargo calls do. --fmt-only:
-  the format check alone, the commit hook's seconds-long mirror. <pin> is
-  the pinned nightly toolchain, docker/Dockerfile.base's ARG RUST_NIGHTLY
+  config.sh. Its clippy and check pass --locked, as the gates' cargo calls
+  do. --fmt-only: the format check alone, the commit hook's seconds-long mirror.
+  <pin> is the pinned nightly toolchain, docker/Dockerfile.base's ARG RUST_NIGHTLY
   (the weekly's sanitizers' too): rustfmt.toml's import options are
   unstable, so the stable `cargo fmt` is no gate. Fails, naming the rustup
   command, where that toolchain has no rustfmt.

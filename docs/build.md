@@ -313,9 +313,10 @@ from `cargo tree`, so a new link-free crate is gated without being named),
 then `RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps` over
 every member, in `target/link-free`. One feature set serves: no member
 links a library only through a default feature. CI's `lint` job runs
-`devtools/test.py cargo-lint`, `cargo +<pin> fmt --all --check` and clippy
-with warnings denied over every member; a commit touching the workspace
-mirrors its format check, and `devtools/format.sh` fixes a drift. The clippy and the rustdoc reach the
+`devtools/test.py cargo-lint`, `cargo +<pin> fmt --all --check`, clippy
+with warnings denied and `cargo check --lib --bins` over every member; a
+commit touching the workspace mirrors its format check, and
+`devtools/format.sh` fixes a drift. The clippy, the check and the rustdoc reach the
 crates that link with no CMake build: they run under `FB_RUST_DOC_ONLY=1`,
 under which every build script that links emits no link line
 (`capi_dir.rs`), and neither a check build nor rustdoc links. Tier 4 is

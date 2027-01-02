@@ -113,7 +113,7 @@ fn run_body<B: Bus, S: Step<B>>(bus: &B) -> Result<Ran> {
         .unwrap_or_else(|| panic!("step '{}' runs before it was budgeted", S::NAME));
     let ledger = bus.ledger();
     // The body's lease, for the body alone.
-    let mut first = ledger.lease(S::NAME);
+    let mut first = ledger.lend(S::NAME);
     let placement = S::placement(bus.shared());
     let mut held = acquire(bus, S::NAME, placement, streams, &mut first)?;
     // The step-end sync's control: a host step's enqueues held back from
@@ -161,7 +161,7 @@ fn run_body<B: Bus, S: Step<B>>(bus: &B) -> Result<Ran> {
                 return body;
             }
             let scratch = WriteScratch {
-                lease: lease.insert(ledger.lease(S::NAME)),
+                lease: lease.insert(ledger.lend(S::NAME)),
             };
             let start = Instant::now();
             let wrote = S::write(output, &view, &mut held, streams, &scratch);
@@ -191,7 +191,7 @@ fn run_body<B: Bus, S: Step<B>>(bus: &B) -> Result<Ran> {
     let launched = {
         if crate::flow::controls::skipping() && ledger.nan_fill() {
             lease
-                .get_or_insert_with(|| ledger.lease(S::NAME))
+                .get_or_insert_with(|| ledger.lend(S::NAME))
                 .fill_host();
         }
         hold.map_or(launched, crate::flow::controls::Hold::launch)
