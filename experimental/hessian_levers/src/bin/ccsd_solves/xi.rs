@@ -22,7 +22,9 @@ use fb_core_gpu::budget::{
     Backing, Budget, Kind, Layout, Lease, LockId, ManagerId, PinnedScratch, Span,
 };
 use fb_core_gpu::device::{ForkStream, GpuResources, Part, part};
-use fb_core_gpu::flow::{Dag, Demands, Executor, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{
+    Dag, Demands, Executor, Held, Placement, Slot, Step, StepStreams, View, WriteScratch,
+};
 use fb_integrals::df_eri::{Bases, EriManager, Past, ResidentScratch};
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
 use fb_integrals_host::one_electron_derivative::{
@@ -315,7 +317,7 @@ impl Step<MainBus> for XiStep {
         _: &View<'_, MainBus, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
