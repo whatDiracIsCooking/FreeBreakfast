@@ -368,13 +368,6 @@ impl Body<'_, '_, '_> {
         Ok(start.elapsed().as_secs_f64())
     }
 
-    fn rows(&self) -> Rows<'_> {
-        Rows {
-            q_t: whole(&self.point.q_t),
-            n_x: self.l.x,
-        }
-    }
-
     /// The first walk: `tangents` an atom at a time, ḣ, κ and T into their
     /// stacks, and into the slab today's every Ḃ or the first batch's W.
     fn tangents(&mut self) -> Status {
@@ -640,7 +633,6 @@ impl Body<'_, '_, '_> {
 
     /// Every stage, then the parts.
     fn run(&mut self) -> Result<(Vec<f64>, Terms)> {
-        debug_assert_eq!(self.rows().k(), self.l.k);
         let start = Instant::now();
         self.tangents()?;
         self.seconds.tangents = self.lap(start)?;
