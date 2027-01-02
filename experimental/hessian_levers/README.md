@@ -22,6 +22,7 @@ RX 9060 XT (16 GiB), its "today" too. The two cards' seconds share no table.
 | [`ccsd_solves.md`](ccsd_solves.md) | #7859 | `ccsd_solves` | DF-CCSD's first-order amplitude solves in fewer sigmas: a start, preconditioners, and the DIIS restart's cause |
 | [`ccsd_columns.md`](ccsd_columns.md) | #7910 | `ccsd_columns` | DF-CCSD's right sigma over several columns at once, what t alone gives formed once, each column with its own stop |
 | [`ccsd_fp32.md`](ccsd_fp32.md) | #7911 | `ccsd_fp32` | DF-CCSD's first-order solves by fp32 sigmas, with one fp64 sigma a column |
+| [`ccsd_combined.md`](ccsd_combined.md) | #7912 | `ccsd_combined` | DF-CCSD's first-order solves under the three levers together, and what a port should take in order |
 | [`ccsd_products.md`](ccsd_products.md) | #7860 | `ccsd_products` | DF-CCSD's per-coordinate host products by threaded dgemm and on the GPU |
 | [`mp2_response.md`](mp2_response.md) | #7861 | `mp2_response` | DF-MP2's first-order response phase without rebuilding the zeroth-order amplitudes |
 | [`cross_terms.md`](cross_terms.md) | #7862 | `cross_terms` | `df_hessian`'s cross terms with the half-transformed integrals held across walks |
