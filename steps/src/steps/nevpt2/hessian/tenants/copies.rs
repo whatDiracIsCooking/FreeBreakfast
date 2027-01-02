@@ -47,12 +47,12 @@ pub(in crate::steps::nevpt2::hessian) fn copy_up<'l>(
 }
 
 /// The cubic's kept tangents ([`Nevpt2HessianRequest::kept_tangents`](crate::Nevpt2HessianRequest::kept_tangents)), where `out` keeps them:
-/// each of gpu0's `stacks` down into its heap buffer, as wide a run as
-/// the pinned end `io` holds at a time, and Q's `rows` beside them; the
-/// end put back once the copies are done.
+/// each of gpu0's `stacks` down into its heap buffer ([`down_into`]), and
+/// Q's `rows` beside them. An empty one,
+/// [`batches`](super::super::batches::batches) keeps as it forms it.
 ///
 /// # Panics
-/// If the end is not home: an earlier copy failed and took it.
+/// As [`down_into`] does.
 pub(in crate::steps::nevpt2::hessian) fn keep<S: DeviceSlice<f64>>(
     held: &mut Held<'_>,
     io: &mut Option<PinnedScratch<'_, f64>>,
@@ -63,17 +63,35 @@ pub(in crate::steps::nevpt2::hessian) fn keep<S: DeviceSlice<f64>>(
     let Some((kept, q)) = &mut out.kept else {
         return Ok(());
     };
-    let mut end = io.take().expect("the copies' host end is home");
-    let width = end.len();
     for (src, dst) in stacks.into_iter().zip(kept) {
-        // On gpu0's own stream: `Ring::download_chunked` copies on a fork stream.
-        for (at, into) in dst.chunks_mut(width).enumerate() {
-            let len = into.len();
-            end = down(held, end, &part(src, at * width, len), len)?;
-            into.copy_from_slice(&end[..len]);
+        if src.len() > 0 {
+            down_into(held, io, src, dst)?;
         }
     }
     q.copy_from_slice(rows);
+    Ok(())
+}
+
+/// `src`'s head, `dst`'s doubles of gpu0, down into `dst`, as wide a run
+/// as the pinned end `io` holds at a time; the end put back once the
+/// copies are done.
+///
+/// # Panics
+/// If the end is not home: an earlier copy failed and took it.
+pub(in crate::steps::nevpt2::hessian) fn down_into(
+    held: &mut Held<'_>,
+    io: &mut Option<PinnedScratch<'_, f64>>,
+    src: &impl DeviceSlice<f64>,
+    dst: &mut [f64],
+) -> Result<()> {
+    let mut end = io.take().expect("the copies' host end is home");
+    let width = end.len();
+    // On gpu0's own stream: `Ring::download_chunked` copies on a fork stream.
+    for (at, into) in dst.chunks_mut(width).enumerate() {
+        let len = into.len();
+        end = down(held, end, &part(src, at * width, len), len)?;
+        into.copy_from_slice(&end[..len]);
+    }
     *io = Some(end);
     Ok(())
 }

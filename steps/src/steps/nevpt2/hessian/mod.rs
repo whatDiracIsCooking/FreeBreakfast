@@ -67,6 +67,7 @@ pub(crate) mod response;
 pub(crate) mod skeleton;
 pub(crate) mod sum;
 
+mod batches;
 mod body;
 pub(super) mod coordinates;
 mod degenerate;
@@ -74,6 +75,7 @@ mod dynamic;
 mod e_rho;
 mod hab;
 mod pairs_dw;
+mod pc_batches;
 mod pc_qd;
 mod pc_uniform;
 mod product;

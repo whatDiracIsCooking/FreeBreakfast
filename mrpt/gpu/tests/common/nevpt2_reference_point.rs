@@ -145,12 +145,11 @@ pub(crate) struct Physical {
     m1: DeviceBuf<f64>,
     h_x: DeviceBuf<f64>,
     tau: DeviceBuf<f64>,
-    w: DeviceBuf<f64>,
     z_o: DeviceBuf<f64>,
     z_c: DeviceBuf<f64>,
     /// ḣ's stack.
     pub h_dot: DeviceBuf<f64>,
-    /// Ḃ's stack.
+    /// Ḃ's stack, W^x's until `tangents` forms Ḃ there.
     pub b_dot: DeviceBuf<f64>,
     /// κ's stack.
     pub kappa: DeviceBuf<f64>,
@@ -227,7 +226,6 @@ impl Physical {
             m1: dev(3 * q * q),
             h_x: dev(n3 * m2),
             tau: dev(n3 * m2),
-            w: dev(n3 * qm2),
             z_o: dev(n3 * count),
             z_c: dev(n3 * roots * dim),
             h_dot: dev(n3 * m2),
@@ -363,7 +361,7 @@ impl Physical {
             (
                 &mut part_mut(&mut self.h_x, 0, n3 * m2),
                 &mut part_mut(&mut self.tau, 0, n3 * m2),
-                &mut part_mut(&mut self.w, 0, n3 * qm2),
+                &mut part_mut(&mut self.b_dot, 0, n3 * qm2),
             ),
         )?;
         let mut got = Inputs {
@@ -417,7 +415,7 @@ impl Physical {
         )?;
         got.h_x = Self::down(held, &mut self.host, &self.h_x, n3 * m2)?;
         got.tau = Self::down(held, &mut self.host, &self.tau, n3 * m2)?;
-        got.w = Self::down(held, &mut self.host, &self.w, n3 * qm2)?;
+        got.w = Self::down(held, &mut self.host, &self.b_dot, n3 * qm2)?;
         if let Some(((weights, energies), energy_x, g)) = at_dynamic {
             got.total = (0..nr * n3)
                 .map(|at| {
@@ -453,10 +451,6 @@ impl Physical {
     ///
     /// # Errors
     /// `tangents`' or `qd_tangents`', and an upload's or a read's.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm per field of the inputs, combined along the same rows"
-    )]
     pub(crate) fn along<E>(
         &mut self,
         s: &Shared<E>,
@@ -488,7 +482,7 @@ impl Physical {
         for (from, per, to) in [
             (&inputs.h_x, m2, &mut self.h_x),
             (&inputs.tau, m2, &mut self.tau),
-            (&inputs.w, qm2, &mut self.w),
+            (&inputs.w, qm2, &mut self.b_dot),
             (&inputs.z_o, count, &mut self.z_o),
             (&inputs.z_c, nr * dim, &mut self.z_c),
         ] {
@@ -507,11 +501,7 @@ impl Physical {
                 (p.h_mo, p.b_mo),
                 p.sets,
                 &p.roots,
-                (
-                    part(&self.h_x, 0, k * m2),
-                    part(&self.tau, 0, k * m2),
-                    part(&self.w, 0, k * qm2),
-                ),
+                (part(&self.h_x, 0, k * m2), part(&self.tau, 0, k * m2)),
                 (
                     part(&self.z_o, 0, k * count),
                     part(&self.z_c, 0, k * nr * dim),
@@ -544,11 +534,7 @@ impl Physical {
             (p.h_mo, p.b_mo),
             p.sets,
             &p.roots,
-            (
-                part(&self.h_x, 0, k * m2),
-                part(&self.tau, 0, k * m2),
-                part(&self.w, 0, k * qm2),
-            ),
+            (part(&self.h_x, 0, k * m2), part(&self.tau, 0, k * m2)),
             (part(&self.z_o, 0, k * count), part(&self.z_c, 0, k * dim)),
             (0, false),
             (

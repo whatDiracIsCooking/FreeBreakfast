@@ -339,7 +339,8 @@ fn rotate<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// [`rotating_pairs`]' order, and `w_dot` the weight slot, ẇ^x_r at `r + n
 /// j` ([`weight_tangents`]' over the run), which f^SA's tangent, and so
 /// κ_oo, takes as γ̇_SA += Σ_r ẇ_r γ_r (the module's "Dynamic weights"),
-/// `None` at fixed weights; `c_dot` takes ċ_r = ξ_r + Σ_s θ_sr c_s in
+/// `None` at fixed weights; `b_dot` comes in holding the run's W^x, as
+/// [`tangents`]' does; `c_dot` takes ċ_r = ξ_r + Σ_s θ_sr c_s in
 /// `z_c`'s layout. C's core and virtuals are canonical in f^SA. `scratch`
 /// holds [`qd_tangents_scratch`]'s device doubles and `host` its pinned
 /// ones; the call waits on the stream for each read and each upload. At
@@ -370,9 +371,8 @@ fn rotate<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     "h_MO is n_mo² and B_MO n_aux n_mo²"
 )]
 #[debug_requires(
-    eq!(h_x.len() % (f.n_mo() * f.n_mo()), 0) && eq!(tau.len(), h_x.len())
-        && eq!(w.len(), f.counts.aux * h_x.len()),
-    "h^x and τ^x are whole n_mo² coordinates and W^x n_aux n_mo² each"
+    eq!(h_x.len() % (f.n_mo() * f.n_mo()), 0) && eq!(tau.len(), h_x.len()),
+    "h^x and τ^x are whole n_mo² coordinates"
 )]
 #[debug_requires(
     eq!(
@@ -401,8 +401,8 @@ fn rotate<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     "each coordinate's ẇ sums to 0, so the weights stay an average"
 )]
 #[debug_requires(
-    eq!(h_dot.len(), h_x.len()) && eq!(kappa.len(), h_x.len()) && eq!(b_dot.len(), w.len())
-        && eq!(c_dot.len(), z_c.len()),
+    eq!(h_dot.len(), h_x.len()) && eq!(kappa.len(), h_x.len())
+        && eq!(b_dot.len(), f.counts.aux * h_x.len()) && eq!(c_dot.len(), z_c.len()),
     "the stacks are the run's"
 )]
 #[debug_requires(le!(1, f.counts.act), "an active space")]
@@ -419,7 +419,7 @@ pub fn qd_tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
     vectors: &impl DeviceSlice<f64>,
-    (h_x, tau, w): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    (h_x, tau): (Part<'_, f64>, Part<'_, f64>),
     (z_o, z_c, cp, w_dot): (Part<'_, f64>, Part<'_, f64>, &[f64], Option<&[f64]>),
     (first, pc): (usize, bool),
     (h_dot, b_dot, c_dot, kappa): (
@@ -491,7 +491,6 @@ pub fn qd_tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let run = Run {
         h_x: &h_x,
         tau: &tau,
-        w: &w,
         z_o: &z_o,
     };
     transform.nonredundant(&pairs, &run, &mut stacks, &mut tenants.t)?;

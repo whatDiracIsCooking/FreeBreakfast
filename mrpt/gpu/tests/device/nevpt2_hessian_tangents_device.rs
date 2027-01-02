@@ -126,7 +126,6 @@ struct Inputs {
 struct Bufs {
     h_x: DeviceBuf<f64>,
     tau: DeviceBuf<f64>,
-    w: DeviceBuf<f64>,
     z_o: DeviceBuf<f64>,
     z_c: DeviceBuf<f64>,
     h_dot: DeviceBuf<f64>,
@@ -321,7 +320,6 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
             bufs: Bufs {
                 h_x: dev(K * m * m),
                 tau: dev(K * m * m),
-                w: dev(K * q * m * m),
                 z_o: dev(K * count),
                 z_c: dev(K * dim),
                 h_dot: dev(K * m * m),
@@ -375,7 +373,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
             for (host, device) in [
                 (&i.h_x, &mut bufs.h_x),
                 (&i.tau, &mut bufs.tau),
-                (&i.w, &mut bufs.w),
+                (&i.w, &mut bufs.b_dot),
                 (&i.z_o, &mut bufs.z_o),
                 (&i.z_c, &mut bufs.z_c),
             ] {
@@ -387,11 +385,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                 (p.h_mo, p.b_mo),
                 p.sets,
                 &p.vector,
-                (
-                    part(&bufs.h_x, 0, K * m2),
-                    part(&bufs.tau, 0, K * m2),
-                    part(&bufs.w, 0, K * qm2),
-                ),
+                (part(&bufs.h_x, 0, K * m2), part(&bufs.tau, 0, K * m2)),
                 (part(&bufs.z_o, 0, i.z_o.len()), part(&bufs.z_c, 0, K * dim)),
                 (0, false),
                 (

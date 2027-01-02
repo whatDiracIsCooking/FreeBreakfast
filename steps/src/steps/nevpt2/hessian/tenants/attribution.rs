@@ -142,6 +142,7 @@ fn operator_rows(t: &Tenants) -> impl Iterator<Item = Row> + '_ {
         "chunk[2] κ",
         "chunk[3] every root's ċ",
     ];
+    let batch = ["batch[0] a batch's Ḃ and products", "batch[1] T, τ and κ"];
     let multipliers = [
         "multipliers[0] Z",
         "multipliers[1] z^c",
@@ -156,6 +157,7 @@ fn operator_rows(t: &Tenants) -> impl Iterator<Item = Row> + '_ {
         .chain(spans(["run[0] h^x", "run[1] τ^x", "run[2] W^x"], &t.run))
         .chain(spans(stacks, &t.stacks))
         .chain(spans(chunk, &t.chunk))
+        .chain(spans(batch, &t.batch))
         .chain([span("q_t", false, &t.q_t)])
         .chain(spans(["columns[0] Λ", "columns[1] Y"], &t.columns))
         .chain(spans(multipliers, &t.multipliers))

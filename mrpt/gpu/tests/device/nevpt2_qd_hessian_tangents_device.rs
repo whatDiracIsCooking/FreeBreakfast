@@ -299,14 +299,11 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                 upload(held, host, device, &mut bufs.host)?;
             }
             got.z_c.clone_from(&i[4]);
-            let integrals = (
-                part(&bufs.h_x, 0, K * m2),
-                part(&bufs.tau, 0, K * m2),
-                part(&bufs.w, 0, K * qm2),
-            );
+            let integrals = (part(&bufs.h_x, 0, K * m2), part(&bufs.tau, 0, K * m2));
             let z_o = part(&bufs.z_o, 0, i[3].len());
             let z_c = part(&bufs.z_c, 0, K * dim);
 
+            held.gpu(0).stream().copy_device(&mut bufs.b_dot, &bufs.w)?;
             let single = tangents(
                 held.gpu(0),
                 &f,
@@ -333,6 +330,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                 recorded: single.degenerate.len(),
             };
 
+            held.gpu(0).stream().copy_device(&mut bufs.b_dot, &bufs.w)?;
             let qd = qd_tangents(
                 held.gpu(0),
                 &f,
@@ -495,7 +493,6 @@ struct SaGot {
 struct SaBufs {
     h_x: DeviceBuf<f64>,
     tau: DeviceBuf<f64>,
-    w: DeviceBuf<f64>,
     z_o: DeviceBuf<f64>,
     z_c: DeviceBuf<f64>,
     h_dot: DeviceBuf<f64>,
@@ -729,7 +726,6 @@ impl Step<Run<SaOutput, Case>> for SaProbe {
             bufs: SaBufs {
                 h_x: dev(K * m * m),
                 tau: dev(K * m * m),
-                w: dev(K * q * m * m),
                 z_o: dev(K * count),
                 z_c: dev(vectors),
                 h_dot: dev(K * m * m),
@@ -868,17 +864,13 @@ impl Step<Run<SaOutput, Case>> for SaProbe {
             for (host, device) in [
                 (&h_x, &mut bufs.h_x),
                 (&tau, &mut bufs.tau),
-                (&w, &mut bufs.w),
+                (&w, &mut bufs.b_dot),
                 (&z_o, &mut bufs.z_o),
                 (&z_c, &mut bufs.z_c),
             ] {
                 upload(held, host, device, &mut bufs.host)?;
             }
-            let integrals = (
-                part(&bufs.h_x, 0, K * m2),
-                part(&bufs.tau, 0, K * m2),
-                part(&bufs.w, 0, K * qm2),
-            );
+            let integrals = (part(&bufs.h_x, 0, K * m2), part(&bufs.tau, 0, K * m2));
             let lambda = (part(&bufs.z_o, 0, K * count), part(&bufs.z_c, 0, vectors));
 
             // The tangent.

@@ -129,7 +129,7 @@ impl<'a> Keep<'a> {
     /// [`w_of`]'s.
     pub(super) fn of(
         view: &View<'a, MainBus, Nevpt2HessianResponseStep>,
-        (weights, product): (Option<&'a Weights>, &'a Product<'_>),
+        (weights, product): (Option<&'a Weights>, &'a Product),
         ev: &'a Nevpt2EigenvectorResponseOutput,
         kept: Option<&'a mut Dynamic>,
     ) -> Result<Option<Self>> {

@@ -73,6 +73,7 @@ fn staged(t: Tenants) -> Staged {
             q_t: t.q_t,
             run: t.run,
             chunk: t.chunk,
+            batch: t.batch,
             walk: t.walk,
             work: t.work,
             h_end: t.h_end,

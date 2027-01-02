@@ -7,7 +7,8 @@ use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{Layout, Span};
 use fb_core_gpu::device::syevd_lwork;
 use fb_mrpt::nevpt2::hessian::{
-    degenerate_scratch, rotation_scratch, sc_product_terms_direction, sc_product_terms_scratch,
+    degenerate_readings_scratch, degenerate_scratch, rotation_scratch, sc_product_terms_direction,
+    sc_product_terms_scratch,
 };
 use fb_mrpt::nevpt2::hessian_product::{
     pc_hessian_product_scratch, product_len, qd_pc_hessian_product_scratch,
@@ -17,6 +18,7 @@ use fb_mrpt::nevpt2::hessian_tangents::{qd_tangents_scratch, tangents_scratch};
 
 use super::{Counts, Laid};
 use crate::steps::eri::EriStep;
+use crate::steps::nevpt2::hessian::batches::{batched, loop_scratch};
 use crate::steps::nevpt2::hessian::product::{Pc, directions};
 use crate::steps::nevpt2::hessian::qd;
 use crate::steps::nevpt2::hessian::tenants::attribution::Composite;
@@ -43,7 +45,19 @@ pub(super) struct Sizes {
     pub(super) directions: usize,
     product: Doubles,
     pc_len: [usize; 2],
+    /// The pairing's host end, `k²`, a QD state's.
+    h_hvp: usize,
     degenerate: (usize, usize),
+    /// The loop's own doubles of the scratch where the product goes by
+    /// batches.
+    batched: Option<usize>,
+}
+
+impl Sizes {
+    /// The directions of a batch, where the product goes by batches.
+    pub(super) fn batch(&self) -> Option<usize> {
+        self.batched.map(|_| self.directions)
+    }
 }
 
 /// The product's scratch at `w` directions.
@@ -102,13 +116,22 @@ pub(super) fn sizes(
         }),
     };
     let limit = shared.options::<EriStep>().mem_per_gpu;
-    let directions = directions(f, sigma, x, pc, quasi.then_some(r), limit)?;
+    let directions = directions(f, sigma, x, rd, pc, quasi.then_some(r), limit)?;
     let product = product_at(c, sigma, pc, directions)?;
     let (pc_len, degenerate) = match pc {
         // Every direction's product and the pairing, a product along a
         // partner over the first; the uniform space has no degenerate
         // pair's readings.
         Some(pc) if pc.uniform => ([x * product_len(f, rd), x * x], (0, 0)),
+        // A batch's products are its slab's, and the readings of a width of
+        // pairs at a time, their Λ̇ there too.
+        Some(_) if !quasi => (
+            [0, x * (x + directions)],
+            (
+                degenerate_readings_scratch(f, rd, x, 0).0,
+                degenerate_readings_scratch(f, rd, x, directions).1,
+            ),
+        ),
         Some(_) => (
             [x * product_len(f, rd), x * x],
             degenerate_scratch(f, rd, x),
@@ -124,8 +147,10 @@ pub(super) fn sizes(
         pc,
         directions,
         product,
+        h_hvp: if quasi { pc_len[1] } else { 0 },
         pc_len,
         degenerate,
+        batched: batched(pc, quasi).then(|| loop_scratch(f, directions)),
     })
 }
 
@@ -158,14 +183,16 @@ pub(super) fn product(
         directions,
         product,
         pc_len,
+        h_hvp,
         degenerate,
+        batched,
         ..
     } = *sizes;
     let pc_tenants = PcTenants {
         products: pc_len.map(|l| laid.device.span(l)),
         info: laid.device.span(1),
         h_info: laid.pinned.span(1),
-        h_hvp: laid.pinned.span(pc_len[1]),
+        h_hvp: laid.pinned.span(h_hvp),
         degenerate: laid.device.span(degenerate.0),
     };
     let (rotation, rotation_host) = rotation_scratch(f, x);
@@ -187,7 +214,8 @@ pub(super) fn product(
             qd::layout(d, p, &shape, c.weights.clone())
         })?),
     };
-    let work = laid.device.span(tangents.max(product.device).max(rotation));
+    let work = [tangents, product.device, rotation, batched.unwrap_or(0)];
+    let work = laid.device.span(work.into_iter().max().unwrap_or(0));
     let m1 = laid.device.span(3 * q * q);
     Ok(Product {
         pc_tenants,

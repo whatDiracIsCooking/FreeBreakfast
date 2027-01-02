@@ -39,7 +39,9 @@ pub(in crate::steps::nevpt2::hessian) struct At<'a> {
     /// The root, or every root of a QD state.
     pub(in crate::steps::nevpt2::hessian) vectors: Part<'a, f64>,
     /// The coordinates' stacks the product takes: ḣ, Ḃ and ċ (every
-    /// root's of a QD state).
+    /// root's of a QD state). Ḃ is empty where
+    /// [`batches`](super::super::batches::batches) forms it a batch at a
+    /// time, as in `rotating`.
     pub(in crate::steps::nevpt2::hessian) stacks: (Part<'a, f64>, Part<'a, f64>, Part<'a, f64>),
     /// The stacks the rotation takes: ḣ, Ḃ, κ and κ_nr.
     pub(in crate::steps::nevpt2::hessian) rotating:

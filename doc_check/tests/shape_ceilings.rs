@@ -74,7 +74,7 @@ mcscf/gpu code 4 65 7 677
 mcscf/gpu tests 80 2 1 109
 mp2/gpu tests 1 0 0 1
 mrpt/gpu code 2 175 51 861
-mrpt/gpu tests 173 35 28 583
+mrpt/gpu tests 172 35 28 583
 orbital_opt/gpu code 0 1 0 13
 orbital_opt/gpu tests 1 0 0 0
 recipes/gpu code 0 12 0 44

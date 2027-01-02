@@ -12,12 +12,15 @@ use fb_mcscf::derivative;
 use fb_mrpt::nevpt2::hessian::Coordinates;
 use fb_mrpt::nevpt2::hessian_tangents::Degenerate;
 
-use super::super::coordinates::{At, Cartesian, Found, Scratch, Stacks, coordinates, stacks};
+use super::super::batches::batched;
+use super::super::coordinates::{
+    At, Cartesian, Fitted, Found, Scratch, Stacks, coordinates, stacks,
+};
 use super::super::dynamic::Weights;
 use super::super::tenants::{copy_up, down, keep};
 use super::super::terms::mix;
-use super::Body;
-use super::point::Point;
+use super::point::{Fixed, Point};
+use super::{Body, Reads};
 use crate::steps::GPU0;
 
 /// The tangents' spans of the step's layout.
@@ -30,6 +33,9 @@ pub(super) struct Spans {
     pub(super) run: [Span<f64>; 3],
     /// A run's Cartesian ḣ, Ḃ, κ and ċ.
     pub(super) chunk: [Span<f64>; 4],
+    /// A batch's slab and every coordinate's T, where the product goes by
+    /// batches.
+    pub(super) batch: [Span<f64>; 2],
     pub(super) walk: derivative::Spans,
     pub(super) work: Span<f64>,
     pub(super) h_end: Span<f64>,
@@ -40,6 +46,7 @@ pub(super) struct Spans {
 /// stacks on gpu0.
 pub(super) struct Kept<'a> {
     pub(super) h_dot: DeviceScratch<'a, f64>,
+    /// Empty where the product goes by batches.
     pub(super) b_dot: DeviceScratch<'a, f64>,
     pub(super) kappa: DeviceScratch<'a, f64>,
     pub(super) kappa_nr: DeviceScratch<'a, f64>,
@@ -53,9 +60,26 @@ pub(super) struct Kept<'a> {
     pub(super) records: Vec<Degenerate>,
 }
 
+/// What the walk leaves the product's batches
+/// ([`Loop`](super::super::batches::Loop)), its tenants among them.
+pub(super) struct Walked<'a> {
+    /// The directions a batch takes.
+    pub(super) width: usize,
+    /// The first batch's W at its head.
+    pub(super) slab: DeviceScratch<'a, f64>,
+    /// Every coordinate's T.
+    pub(super) t: DeviceScratch<'a, f64>,
+    /// Q's rows on gpu0.
+    pub(super) q_t: DeviceScratch<'a, f64>,
+    /// A run's h^x, τ^x and W^x.
+    pub(super) run: [DeviceScratch<'a, f64>; 3],
+}
+
 /// The tangents' tenants and findings, the stage's result.
 pub(super) struct Tangents<'a> {
     pub(super) kept: Kept<'a>,
+    /// None where Ḃ is a stack.
+    pub(super) walked: Option<Walked<'a>>,
     /// The derivative's walk.
     pub(super) walk: derivative::Tenants<'a>,
     /// The tangents', the product's and the rotation terms' device
@@ -74,7 +98,53 @@ pub(super) struct Tangents<'a> {
     pub(super) cp_c: &'a [f64],
 }
 
+impl Reads<'_> {
+    /// What the tangents are taken at: the reads and the `point`.
+    fn tangents_at<'s>(&'s self, point: &'s Fixed<'_>) -> At<'s> {
+        At {
+            manager: self.manager,
+            shared: self.shared,
+            aux: self.aux,
+            pairs: self.pairs,
+            f: self.f,
+            pc: self.pc.is_some(),
+            point_mo: point.point_mo(self.lens.m2, self.lens.qm2),
+            strings: point.strings(),
+            vector: self.vector,
+            qd: (self.quasi).then_some((self.weights, self.casscf.energies())),
+        }
+    }
+}
+
 impl<'a> Body<'_, 'a> {
+    /// SC's mixing step ([`mix`]) over the `k` coordinates' κ and κ_nr,
+    /// read into the copies' end and `h_kappa`.
+    ///
+    /// # Errors
+    /// A read's failure and [`mix`]'s refusal.
+    ///
+    /// # Panics
+    /// If the copies' host end is not home: an earlier copy failed and
+    /// took it.
+    fn mixing(
+        &mut self,
+        held: &mut Held<'_>,
+        h_kappa: PinnedScratch<'a, f64>,
+        kappa: &DeviceScratch<'a, f64>,
+        kappa_nr: &DeviceScratch<'a, f64>,
+        k: usize,
+    ) -> Result<f64> {
+        let (r, len) = (self.r, k * self.r.lens.m2);
+        let h_kappa = down(held, h_kappa, kappa_nr, len)?;
+        let home = self.io.take().expect("the copies' host end is home");
+        let h_total = down(held, home, kappa, len)?;
+        let (eps, lens) = (r.casscf.orbital_energies(), r.lens);
+        let (total, nonredundant) = (&h_total[..len], &h_kappa[..len]);
+        let mix = mix(r.pc.is_some(), total, nonredundant, eps, lens.nc, lens.a)?;
+        self.io = Some(h_total);
+        Ok(mix)
+    }
+
     /// The tangents at `point`: the coordinates' stacks, kept where the
     /// `Output` keeps them, and SC's mixing step.
     ///
@@ -94,7 +164,6 @@ impl<'a> Body<'_, 'a> {
         let r = self.r;
         let (shared, scratch) = (r.shared, r.scratch);
         let (x, count, rd) = (r.lens.x, r.lens.count, r.lens.rd);
-        let (m2, qm2) = (r.lens.m2, r.lens.qm2);
         let dev = |span| scratch.device(GPU0, span);
 
         let stage = scope!(info, "tangents");
@@ -124,7 +193,10 @@ impl<'a> Body<'_, 'a> {
             let end = self.io.take().expect("the copies' host end is home");
             self.io = Some(copy_up(held, end, host, into)?);
         }
-        let (mut run, mut chunk) = (spans.run.map(dev), spans.chunk.map(dev));
+        let mut run = spans.run.map(dev);
+        let [mut h_run, mut b_run, mut k_run, mut c_run] = spans.chunk.map(dev);
+        let [mut slab, mut t] = spans.batch.map(dev);
+        let width = batched(r.pc, r.quasi).then(|| self.out.directions.min(k));
         let mut walk = spans.walk.carve(scratch);
         let mut work = dev(spans.work);
         let mut end = Some(scratch.pinned(GPU0, spans.h_end));
@@ -136,23 +208,15 @@ impl<'a> Body<'_, 'a> {
             theta: cp_t,
             w_dot: dynamic.as_ref().map(|d| &d.w_dot[..]),
         };
-        let at = At {
-            manager: r.manager,
-            shared,
-            aux: r.aux,
-            pairs: r.pairs,
-            f: r.f,
-            pc: r.pc.is_some(),
-            point_mo: point.fixed.point_mo(m2, qm2),
-            strings: point.fixed.strings(),
-            vector: r.vector,
-            qd: r.quasi.then_some((r.weights, r.casscf.energies())),
-        };
-        let tangent_scratch = Scratch::of(run.each_mut(), chunk.each_mut(), &mut end, &mut work);
+        let at = r.tangents_at(&point.fixed);
+        let chunk = [&mut h_run, &mut k_run, &mut c_run];
+        let tangent_scratch = Scratch::of(run.each_mut(), chunk, &mut end, &mut work);
+        let whole = [&mut b_dot, &mut b_run];
+        let fitted = Fitted::of(width, whole, [&mut slab, &mut t]);
         let to_stacks = Stacks {
             q_t: part(&q_t, 0, x * k),
             h_dot: &mut h_dot,
-            b_dot: &mut b_dot,
+            fitted,
             kappa: &mut kappa,
             kappa_nr: &mut kappa_nr,
             c_dot: &mut c_dot,
@@ -162,13 +226,13 @@ impl<'a> Body<'_, 'a> {
         let records = std::mem::take(&mut found.degenerate);
         let stacks = [&h_dot, &b_dot, &c_dot, &kappa, &kappa_nr];
         keep(held, &mut self.io, stacks, self.out, q_rows.rows())?;
-        let h_kappa = down(held, scratch.pinned(GPU0, spans.h_kappa), &kappa_nr, k * m2)?;
-        let home = self.io.take().expect("the copies' host end is home");
-        let h_total = down(held, home, &kappa, k * m2)?;
-        let (eps, lens) = (r.casscf.orbital_energies(), r.lens);
-        let (total, nonredundant) = (&h_total[..k * m2], &h_kappa[..k * m2]);
-        let mix = mix(r.pc.is_some(), total, nonredundant, eps, lens.nc, lens.a)?;
-        self.io = Some(h_total);
+        let mix = self.mixing(
+            held,
+            scratch.pinned(GPU0, spans.h_kappa),
+            &kappa,
+            &kappa_nr,
+            k,
+        )?;
         drop(stage);
         Ok(Tangents {
             kept: Kept {
@@ -181,6 +245,13 @@ impl<'a> Body<'_, 'a> {
                 keyed,
                 records,
             },
+            walked: width.map(|width| Walked {
+                width,
+                slab,
+                t,
+                q_t,
+                run,
+            }),
             walk,
             work,
             end,

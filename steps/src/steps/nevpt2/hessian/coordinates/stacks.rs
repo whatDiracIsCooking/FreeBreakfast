@@ -7,7 +7,7 @@ use std::ops::Range;
 use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::chunk_ranges;
 use fb_core_gpu::budget::PinnedScratch;
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Part, part, part_mut};
+use fb_core_gpu::device::{DeviceSliceMut, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_mcscf::derivative;
 use fb_mrpt::nevpt2::divisions::{Order, rotations};
@@ -15,19 +15,18 @@ use fb_mrpt::nevpt2::hessian::accumulate;
 use fb_mrpt::nevpt2::hessian_tangents::{qd_tangents, tangents};
 
 use super::super::tenants::RUN;
-use super::{At, Cartesian, Found};
+use super::{At, Cartesian, Fitted, Found, Lens};
 use crate::steps::GPU0;
 use crate::steps::nevpt2::response::order;
 
 /// [`stacks`]' scratch on gpu0: a run's integrals (h^x, τ^x, W^x), a
-/// run's Cartesian tangents (ḣ, Ḃ, κ and, of a QD state, ċ), the
-/// tangents' host end and their work.
+/// run's Cartesian tangents (ḣ, κ and, of a QD state, ċ), the tangents'
+/// host end and their work.
 pub(in crate::steps::nevpt2::hessian) struct Scratch<'a, 'l, D> {
     h_run: &'a mut D,
     tau_run: &'a mut D,
     w_run: &'a mut D,
     h_chunk: &'a mut D,
-    b_chunk: &'a mut D,
     k_chunk: &'a mut D,
     c_chunk: &'a mut D,
     end: &'a mut Option<PinnedScratch<'l, f64>>,
@@ -35,11 +34,11 @@ pub(in crate::steps::nevpt2::hessian) struct Scratch<'a, 'l, D> {
 }
 
 impl<'a, 'l, D> Scratch<'a, 'l, D> {
-    /// The scratch over the layout's `run` and `chunk` spans, in their
-    /// order.
+    /// The scratch over the layout's `run` spans and its `chunk` ones but
+    /// Ḃ's ([`Fitted::Whole`]'s), in their order.
     pub(in crate::steps::nevpt2::hessian) fn of(
         [h_run, tau_run, w_run]: [&'a mut D; 3],
-        [h_chunk, b_chunk, k_chunk, c_chunk]: [&'a mut D; 4],
+        [h_chunk, k_chunk, c_chunk]: [&'a mut D; 3],
         end: &'a mut Option<PinnedScratch<'l, f64>>,
         work: &'a mut D,
     ) -> Self {
@@ -48,7 +47,6 @@ impl<'a, 'l, D> Scratch<'a, 'l, D> {
             tau_run,
             w_run,
             h_chunk,
-            b_chunk,
             k_chunk,
             c_chunk,
             end,
@@ -62,47 +60,18 @@ impl<'a, 'l, D> Scratch<'a, 'l, D> {
 pub(in crate::steps::nevpt2::hessian) struct Stacks<'a, D> {
     pub(in crate::steps::nevpt2::hessian) q_t: Part<'a, f64>,
     pub(in crate::steps::nevpt2::hessian) h_dot: &'a mut D,
-    pub(in crate::steps::nevpt2::hessian) b_dot: &'a mut D,
+    pub(in crate::steps::nevpt2::hessian) fitted: Fitted<'a, D>,
     pub(in crate::steps::nevpt2::hessian) kappa: &'a mut D,
     pub(in crate::steps::nevpt2::hessian) kappa_nr: &'a mut D,
     pub(in crate::steps::nevpt2::hessian) c_dot: &'a mut D,
     pub(in crate::steps::nevpt2::hessian) lambda_q: &'a mut D,
 }
 
-/// The lengths [`stacks`]' stages index by: an orbital block, B's, the
-/// Cartesians, the packed pairs, the determinants (every root's) and the
-/// coordinates.
-#[derive(Clone, Copy)]
-struct Lens {
-    m2: usize,
-    qm2: usize,
-    x: usize,
-    count: usize,
-    dim: usize,
-    coords: usize,
-}
-
-impl Lens {
-    fn of(point: &At<'_>, q_t: &Part<'_, f64>) -> Self {
-        let dims = &point.shared.dims;
-        let (m, q, x) = (dims.n_ao, dims.eri.n_aux, 3 * dims.n_atom);
-        Self {
-            m2: m * m,
-            qm2: q * m * m,
-            x,
-            count: point.pairs.count(),
-            dim: point.vector.len(),
-            // The coordinates' count, k: Qᵀ is x × k.
-            coords: q_t.len() / x,
-        }
-    }
-}
-
 /// The coordinates' stacks (the step's doc, stage 2): t_x a run of atoms
 /// at a time, [`derivative::Tenants::integrals`]' (h^x, τ^x, W^x) into
 /// `run`, then [`tangents`] at λ^x into the Cartesian `chunk`, each run
-/// taken into `(h_dot, b_dot, kappa)`'s k columns by [`accumulate`] at Q
-/// (`q_t`, Q's rows on gpu0); then ċ and λ_o in the coordinates from the
+/// taken into `(h_dot, kappa)`'s k columns and [`Fitted`]'s by
+/// [`accumulate`] at Q (`q_t`, Q's rows on gpu0); then ċ and λ_o in the coordinates from the
 /// Cartesian CP columns, κ_nr unpacked from the latter. Of a QD state the
 /// tangents are [`qd_tangents`]' over every root, κ_oo at f^SA along the
 /// run's weight slot too where there is one, θ every pair's, and ċ the
@@ -135,20 +104,18 @@ pub(in crate::steps::nevpt2::hessian) fn stacks<D: DeviceSliceMut<f64>>(
     } = lens;
     {
         let stream = held.gpu(GPU0).stream();
-        let Stacks {
-            h_dot,
-            b_dot,
-            kappa,
-            c_dot,
-            lambda_q,
-            ..
-        } = &mut stacks;
-        for (stack, len) in [(&mut **h_dot, m2), (&mut **b_dot, qm2), (&mut **kappa, m2)] {
-            stream.zero(&mut part_mut(stack, 0, coords * len))?;
+        let zero = |stack: &mut D, len: usize| stream.zero(&mut part_mut(stack, 0, len));
+        match &mut stacks.fitted {
+            Fitted::Whole { b_dot, .. } => zero(b_dot, coords * qm2)?,
+            Fitted::Batch { w, width, t } => {
+                zero(w, *width * qm2)?;
+                zero(t, coords * m2)?;
+            }
         }
-        for (stack, len) in [(&mut **c_dot, dim), (&mut **lambda_q, count)] {
-            stream.zero(&mut part_mut(stack, 0, coords * len))?;
-        }
+        zero(stacks.h_dot, coords * m2)?;
+        zero(stacks.kappa, coords * m2)?;
+        zero(stacks.c_dot, coords * dim)?;
+        zero(stacks.lambda_q, coords * count)?;
     }
     let mut found = Found {
         max_kappa_oo: 0.0,
@@ -214,6 +181,7 @@ fn run_tangents<D: DeviceSliceMut<f64>>(
         qd,
         ..
     } = *point;
+    let lens = Lens::of(point, &stacks.q_t);
     let Lens {
         m2,
         qm2,
@@ -221,7 +189,7 @@ fn run_tangents<D: DeviceSliceMut<f64>>(
         count,
         dim,
         coords,
-    } = Lens::of(point, &stacks.q_t);
+    } = lens;
     let (first, k) = (columns.start, columns.len());
     let (lambda_o, lambda_c) = cartesian.lambda;
     let rotating = match qd {
@@ -231,8 +199,9 @@ fn run_tangents<D: DeviceSliceMut<f64>>(
     let runs = (
         part(&*scratch.h_run, 0, k * m2),
         part(&*scratch.tau_run, 0, k * m2),
-        part(&*scratch.w_run, 0, k * qm2),
     );
+    let (q_t, w_run) = (stacks.q_t, &mut *scratch.w_run);
+    let b_run = (stacks.fitted).slab(held, lens, q_t, first..first + k, w_run, runs.1)?;
     let columns = (
         part(&lambda_o, first * count, k * count),
         part(&lambda_c, first * dim, k * dim),
@@ -255,7 +224,7 @@ fn run_tangents<D: DeviceSliceMut<f64>>(
             (first, pc),
             (
                 &mut part_mut(scratch.h_chunk, 0, k * m2),
-                &mut part_mut(scratch.b_chunk, 0, k * qm2),
+                &mut part_mut(b_run, 0, k * qm2),
                 &mut part_mut(scratch.c_chunk, 0, k * dim),
                 &mut part_mut(scratch.k_chunk, 0, k * m2),
             ),
@@ -287,7 +256,7 @@ fn run_tangents<D: DeviceSliceMut<f64>>(
             (first, pc),
             (
                 &mut part_mut(scratch.h_chunk, 0, k * m2),
-                &mut part_mut(scratch.b_chunk, 0, k * qm2),
+                &mut part_mut(b_run, 0, k * qm2),
                 &mut part_mut(scratch.k_chunk, 0, k * m2),
             ),
             scratch.end,
@@ -299,8 +268,8 @@ fn run_tangents<D: DeviceSliceMut<f64>>(
     Ok(())
 }
 
-/// The run's chunk of ḣ, Ḃ and κ taken into the coordinates' stacks at
-/// Q, [`accumulate`] each.
+/// The run's chunk of ḣ, κ and Ḃ, or of T its κ, taken into the
+/// coordinates' stacks at Q, [`accumulate`] each.
 fn accumulate_run<D: DeviceSliceMut<f64>>(
     held: &mut Held<'_>,
     lens: Lens,
@@ -313,9 +282,13 @@ fn accumulate_run<D: DeviceSliceMut<f64>>(
     } = lens;
     let (first, k, q_t) = (columns.start, columns.len(), stacks.q_t);
     let gpu = held.gpu(GPU0);
+    let fitted = match &mut stacks.fitted {
+        Fitted::Whole { b_dot, chunk } => (&**chunk, qm2, &mut **b_dot),
+        Fitted::Batch { t, .. } => (&*scratch.k_chunk, m2, &mut **t),
+    };
     for (chunk, rows, stack) in [
         (&*scratch.h_chunk, m2, &mut *stacks.h_dot),
-        (&*scratch.b_chunk, qm2, &mut *stacks.b_dot),
+        fitted,
         (&*scratch.k_chunk, m2, &mut *stacks.kappa),
     ] {
         let into = &mut part_mut(stack, 0, coords * rows);

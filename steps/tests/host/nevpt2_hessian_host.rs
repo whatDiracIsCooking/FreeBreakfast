@@ -369,12 +369,12 @@ fn a_doublet_beside_nevpt2_plans_its_sum_and_beside_casscf_is_refused() {
 }
 
 /// The product's charge (`docs/nevpt2_hessian.md`, "What it holds"):
-/// water's SC Hessian of a CAS(4,4) over its 9 coordinates, dry. Each
-/// limit's directions a chunk and `nevpt2_hessian_response`'s gpu0
+/// water's Hessian of a CAS(4,4) under `nevpt2`'s table over its 9
+/// coordinates, dry. Each limit's directions a batch and `nevpt2_hessian_response`'s gpu0
 /// device and pinned regions.
-fn product_charge(limit: Option<u64>) -> Result<(usize, u64, u64)> {
+fn product_charge(nevpt2: &str, limit: Option<u64>) -> Result<(usize, u64, u64)> {
     let key = limit.map(|l| format!("mem_per_gpu = {l}\n"));
-    let tables = format!("{}{CASSCF}{SC}[hessian]\n", key.unwrap_or_default());
+    let tables = format!("{}{CASSCF}{nevpt2}[hessian]\n", key.unwrap_or_default());
     let config = text_of("h2o.xyz", "cc-pvdz", &tables);
     let ran = dry_in(&common::geometry(""), &config)?;
     let directions = ran.plan.output(Nevpt2HessianResponseStep).directions();
@@ -397,11 +397,11 @@ fn product_charge(limit: Option<u64>) -> Result<(usize, u64, u64)> {
 /// about 320 kB, the least about 4.6 MB.
 #[test]
 fn the_products_batch_is_the_widest_the_limit_holds_and_none_is_refused() {
-    let (every, top, pinned) = product_charge(None).expect("the default budgets");
+    let (every, top, pinned) = product_charge(SC, None).expect("the default budgets");
     assert_eq!(every, 9, "every coordinate's in one chunk at the default");
     let charges: Vec<(usize, u64, u64)> = [4_700_000, 5_242_880, 6_000_000]
         .into_iter()
-        .map(|limit| product_charge(Some(limit)).expect("the limit holds a chunk"))
+        .map(|limit| product_charge(SC, Some(limit)).expect("the limit holds a chunk"))
         .collect();
     let directions: Vec<usize> = charges.iter().map(|c| c.0).collect();
     println!("directions {directions:?} beside {every}");
@@ -423,7 +423,7 @@ fn the_products_batch_is_the_widest_the_limit_holds_and_none_is_refused() {
             "the pinned staging does not move with the width"
         );
     }
-    let Err(error) = product_charge(Some(4_194_304)) else {
+    let Err(error) = product_charge(SC, Some(4_194_304)) else {
         panic!("4 MiB holds no chunk");
     };
     println!("{error}");
@@ -435,4 +435,45 @@ fn the_products_batch_is_the_widest_the_limit_holds_and_none_is_refused() {
     ] {
         assert!(error.message.contains(name), "{name}: {error}");
     }
+}
+
+/// One root's PC batch is the widest whose Ḃ, products and scratch the
+/// limit holds, from one direction to every coordinate's at the default,
+/// each direction it drops leaving gpu0's device region smaller; a set
+/// `[eri] mem_per_gpu` under one direction's bytes refuses the step
+/// `Unsupported`, naming the key, its value and those bytes, and one at
+/// them holds one direction. Water's 9 coordinates in cc-pVDZ, dry.
+#[test]
+fn the_pc_products_batch_is_the_widest_the_limit_holds_and_a_key_under_one_is_refused() {
+    let pc = "[nevpt2]\n";
+    let (every, top, _) = product_charge(pc, None).expect("the default budgets");
+    assert_eq!(every, 9, "every coordinate's in one batch at the default");
+    let Err(error) = product_charge(pc, Some(1 << 22)) else {
+        panic!("4 MiB holds no direction");
+    };
+    println!("{error}");
+    assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+    for name in [
+        "nevpt2_hessian_response",
+        "one direction",
+        "[eri] mem_per_gpu = 4194304",
+    ] {
+        assert!(error.message.contains(name), "{name}: {error}");
+    }
+    let least = (error.message.split(" is ").nth(1))
+        .and_then(|t| t.split(' ').next())
+        .and_then(|bytes| bytes.parse::<u64>().ok())
+        .expect("the least's device bytes");
+    let charges: Vec<(usize, u64, u64)> = [least, 2 * least, 3 * least]
+        .into_iter()
+        .map(|limit| product_charge(pc, Some(limit)).expect("the limit holds a direction"))
+        .collect();
+    println!("least {least} B: {charges:?} beside ({every}, {top})");
+    assert_eq!(charges[0].0, 1, "one direction at its own bytes");
+    assert!(
+        charges.is_sorted_by(|a, b| a.0 < b.0 && a.1 < b.1),
+        "{charges:?}"
+    );
+    assert!(charges[2].0 <= every && charges[2].1 <= top, "{charges:?}");
+    assert!(product_charge(pc, Some(least - 1)).is_err(), "under it");
 }

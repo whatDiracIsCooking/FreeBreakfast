@@ -88,12 +88,17 @@ fn spans(shared: &Shared, pc: Option<Pc>) -> Result<Spans> {
 }
 
 /// What the probe found: the kept stacks' pairing in Cartesians, `x × x`
-/// row-major, as the step's parts are; none where nothing was kept.
+/// row-major, as the step's parts are; none where nothing was kept. The
+/// batches' probe's too, one of the two in a plan.
 pub(crate) struct ProbeOutput {
-    pc: Option<Pc>,
-    pool: HeldPool,
-    work: HeapBuf<f64>,
+    pub(super) pc: Option<Pc>,
+    pub(super) pool: HeldPool,
+    pub(super) work: HeapBuf<f64>,
     pub(super) paired: Option<HeapBuf<f64>>,
+    /// [`Widths`](super::widths::Widths)' parts a width in turn, `k × k`
+    /// each: the product's, τκ, κκ, the κ_oo rows and the degenerate
+    /// pairs'.
+    pub(super) widths: Vec<[Vec<f64>; 5]>,
 }
 
 /// The probe, after `nevpt2_hessian_response`.
@@ -141,6 +146,7 @@ impl Step<MainBus> for Probe {
             pool: HeldPool::new(slabs),
             work: budget.heap(t.work.max(1)),
             paired: Some(budget.heap(x * x)),
+            widths: Vec::new(),
         })
     }
 
