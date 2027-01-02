@@ -1,0 +1,62 @@
+[package]
+name = "fb-hessian-levers"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The harness the analytic Hessians' memory and throughput prototypes run in: a converged reference of each of DF-RHF, DF-MP2, DF-CCSD, CASSCF and NEVPT2 through fb-steps, handed over as owned host arrays, and the fitted tensor built afresh over it"
+
+# No [[bin]]: a prototype is src/bin/<name>.rs or src/bin/<name>/main.rs,
+# found by cargo's auto-discovery, so that parallel PRs share no line here.
+
+# Everything milestone 139's prototypes (#7854 to #7862) read is declared
+# here at once, so that none of them edits this file or Cargo.lock.
+[dependencies]
+# The contracts on a function copied from a workspace crate.
+contracts = "0.6.11"
+# The molecule and the two bases, placed as fb-steps places them.
+fb-basis = { path = "../../basis" }
+# The CCSD phases, Λ and the right sigma.
+fb-cc = { path = "../../cc/gpu" }
+# The string sets, the sigma and the RDMs.
+fb-ci = { path = "../../ci/gpu" }
+# The error value, the packed triangles, the seeded stream.
+fb-core = { path = "../../core/host" }
+# The ledger, the flow, the stream, the guard's BLAS and the meters.
+fb-core-gpu = { path = "../../core/gpu" }
+# The ERI manager: B, J/K, the transforms and the derivative passes.
+fb-integrals = { path = "../../integrals/gpu" }
+# S, T, V, the metric and their derivatives on the host.
+fb-integrals-host = { path = "../../integrals/host" }
+# The momenta the kernels reach, and their bindings.
+fb-integrals-sys = { path = "../../integrals/sys" }
+# The run's .npy files, and the bases' tables.
+fb-io = { path = "../../io" }
+# A launch's status, for a kernel binding used directly.
+fb-kernel-abi = { path = "../../core/kernel_abi" }
+# The CASSCF's Fock, H, H̃, Hessian and Z-vector.
+fb-mcscf = { path = "../../mcscf/gpu" }
+# The pair phase and the first-order amplitudes.
+fb-mp2 = { path = "../../mp2/gpu" }
+# The NEVPT2 walks, their adjoints and their Hessian-vector product.
+fb-mrpt = { path = "../../mrpt/gpu" }
+# The orbital rotations' pairs and maps.
+fb-orbital-opt = { path = "../../orbital_opt/gpu" }
+# trsm, cholesky, cast, axpy, the PCG.
+fb-recipes = { path = "../../recipes/gpu" }
+# The CPHF.
+fb-scf = { path = "../../scf/gpu" }
+# The converged reference: a run through the step layer.
+fb-steps = { path = "../../steps" }
+# A solver's counts said at debug.
+log = { version = "0.4.35", features = ["std"] }
+# Threaded host loops.
+rayon = "1.12"
+# A run's hessian.json and timing.json.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+# The workspace's patch: its crates are built against vendor/contracts.
+[patch.crates-io]
+contracts = { path = "../../vendor/contracts" }
+
+[profile.release]
+debug = 1
