@@ -187,9 +187,10 @@ measured.
 ## Flops, bytes and the host
 
 - **Flops, all fp64.** None of the levers uses fp32. Benzene's ladder alone
-  is 1.2e11 flops a sigma (derived: 2 q v⁴ for the tiles and o² v⁴ for the
-  contraction, each times 1 + w/v at w = 15), and that is what a saved sigma
-  saves, with the right phase's beside it. The DIIS history's Gram column is
+  is 1.84e11 flops a sigma (derived from `LadderPhase::slice`'s three tiles
+  and two contractions a block pair: 3 q v⁴ and 2 o² v⁴, each times 1 + w/v
+  at w = 15), and that is what a saved sigma saves, with the right phase's
+  1.1e11 beside it. The DIIS history's Gram column is
   2 m (o²v² + ov) flops a turn, 6e7 at m = 16. `ring` adds four gemms of order ov
   a turn, 2.2e10 flops, and one syevd of order 1395.
 - **Bytes moved.** A saved sigma saves R down and the first-order blocks up.
