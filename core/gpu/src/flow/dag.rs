@@ -15,8 +15,8 @@ use crate::budget::{AllocationRecord, Demand, LockId, RECORD_THRESHOLD, bytes};
 use crate::flow::scope::collect;
 use crate::flow::wrapper::{acquire, make_streams, release};
 use crate::flow::{
-    Bus, Demands, Folded, MANAGERS, Read, ReadSet, ScopeTime, Step, View, fold_request, locked,
-    manager_index, request_of,
+    Bus, Demands, Folded, MANAGERS, Read, ReadSet, ScopeTime, Step, View, WriteScratch,
+    fold_request, locked, manager_index, request_of,
 };
 
 type BudgetFn<B> = Arc<dyn Fn(&B, Option<&Folded>) -> Status + Send + Sync>;
@@ -160,9 +160,11 @@ fn run_body<B: Bus, S: Step<B>>(bus: &B) -> Result<Ran> {
             if body.is_err() || !writes {
                 return body;
             }
-            let scratch = lease.insert(ledger.lease(S::NAME));
+            let scratch = WriteScratch {
+                lease: lease.insert(ledger.lease(S::NAME)),
+            };
             let start = Instant::now();
-            let wrote = S::write(output, &view, &mut held, streams, scratch);
+            let wrote = S::write(output, &view, &mut held, streams, &scratch);
             write = start.elapsed();
             wrote
         })

@@ -109,7 +109,7 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Pin
 use fb_core_gpu::device::{
     DeviceSlice, GpuResources, HostSliceMut, Part, PartMut, part, part_mut, split_at_mut,
 };
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriManager, GradientInto};
 use fb_mcscf::dynamic_weights::DynamicWeights;
@@ -707,7 +707,7 @@ impl<const WITHOUT_Q_AND_U: bool> Step<Run> for GradientS<WITHOUT_Q_AND_U> {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
@@ -773,7 +773,7 @@ impl<const GRADIENT: bool, const COUPLING: bool> Step<Run> for UniformS<GRADIENT
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
@@ -1732,7 +1732,7 @@ impl<const SUMMED: bool, const REVERSED: bool> Step<Run> for CouplingS<SUMMED, R
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

@@ -6,8 +6,7 @@
 //! (0.7, 0.3), root 1; `h2o_631g_sa2`, the equal pair (0.5, 0.5), root 1,
 //! no pair rotating; `h2o_631g_sa3_mixed`, (0.4, 0.4, 0.2), root 0, an
 //! equal-weight block beside a rotating root. Each with its orbitals (rows
-//! into the tree's AO order, `pyscf_rows`), roots and multipliers z
-//! loaded, never solved.
+//! into the tree's AO order, `pyscf_rows`), roots and z loaded, not solved.
 //!
 //! One plan of five steps on GPU 0. The first builds the manager's B; the
 //! second forms z's share as the step hands it over, `k3_average`: root
@@ -61,6 +60,7 @@ use fb_core_gpu::budget::{
 use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
+    WriteScratch,
 };
 use fb_core_gpu::testing::{self, upload_at};
 use fb_integrals::df_eri::{ActiveSpaceInto, Columns, EriDims, EriManager, ResidentScratch, Store};
@@ -227,7 +227,7 @@ macro_rules! no_files {
             _: &View<'_, Run, Self>,
             _: &mut Held<'_>,
             _: &StepStreams,
-            _: &Lease<'_>,
+            _: &WriteScratch<'_>,
         ) -> Status {
             Ok(())
         }

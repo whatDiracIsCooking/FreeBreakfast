@@ -81,10 +81,9 @@ fn by_stream<'s, 'd>(
 /// The `Pending` is dropped: the staged bytes are scratch of the step's
 /// lease, carved until the body returns, and no other step's until the
 /// wrapper's step-end sync, so its leak costs nothing; the step's own
-/// `write` waits for the copy before the host writes there
-/// ([`PinnedScratch`]). On a host-backed
-/// plan, with no device behind the GPUs, the bytes go straight into each
-/// buffer's host memory.
+/// `write` has a slice there only after the copy ([`PinnedScratch`]). On a
+/// host-backed plan, with no device behind the GPUs, the bytes go straight
+/// into each buffer's host memory.
 ///
 /// # Errors
 /// An enqueue's failure; `InvalidConfig` for a GPU of `dsts`

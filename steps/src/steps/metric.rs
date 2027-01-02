@@ -25,7 +25,9 @@
 use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::{triangle_len, unpack_lower};
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapBuf, Kind, Lease, PinnedScratch};
-use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, staging, upload_triangle};
+use fb_core_gpu::flow::{
+    Held, Placement, Slot, Step, StepStreams, View, WriteScratch, staging, upload_triangle,
+};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
@@ -142,7 +144,7 @@ impl Step<MainBus> for MetricStep {
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
-        scratch: &Lease<'_>,
+        scratch: &WriteScratch<'_>,
     ) -> Status {
         if view.shared().config.conventional() {
             return Ok(());

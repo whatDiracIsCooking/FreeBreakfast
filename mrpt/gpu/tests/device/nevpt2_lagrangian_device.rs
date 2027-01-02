@@ -49,7 +49,9 @@ use fb_core::error_handling::{ErrorKind, Result, Status};
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, HostSliceMut, PartMut, part, part_mut};
-use fb_core_gpu::flow::{Demands, Held, Placement, Plan, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{
+    Demands, Held, Placement, Plan, Slot, Step, StepStreams, View, WriteScratch,
+};
 use fb_core_gpu::testing::download_at;
 use fb_mrpt::class::Batch;
 use fb_mrpt::functional::orbital_source;
@@ -534,7 +536,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
         _: &View<'_, Run<ProbeOutput, ()>, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

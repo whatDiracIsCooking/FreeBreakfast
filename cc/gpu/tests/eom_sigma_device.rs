@@ -58,6 +58,7 @@ use fb_core_gpu::budget::{
 use fb_core_gpu::device::{ForkStream, part};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, GpuStreams, Held, Locks, Placement, Slot, Step, StepStreams, View,
+    WriteScratch,
 };
 use fb_core_gpu::turn_read;
 use serde_json::Value;
@@ -266,7 +267,7 @@ impl Step<Run> for ResidualProbe {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
@@ -367,7 +368,7 @@ impl Step<Run> for SigmaProbe {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

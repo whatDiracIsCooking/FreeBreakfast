@@ -50,7 +50,7 @@ use fb_core::testing::{Seeded, fast_tests};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf};
 use fb_core_gpu::device::{part, wwr_blas_operation};
 use fb_core_gpu::flow::{
-    Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
+    Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View, WriteScratch,
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
@@ -207,7 +207,7 @@ impl Step<Run> for EriS {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
@@ -361,7 +361,7 @@ impl Step<Run> for Probe {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

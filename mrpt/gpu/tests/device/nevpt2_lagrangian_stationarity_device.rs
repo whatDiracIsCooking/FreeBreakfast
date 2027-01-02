@@ -60,7 +60,7 @@ use fb_core::error_handling::{Result, Status};
 use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, part_mut};
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_core_gpu::testing::download_at;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mrpt::nevpt2::lagrangian::Spans;
@@ -363,7 +363,7 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
         _: &View<'_, Run<ProbeOutput, Step_>, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

@@ -33,7 +33,7 @@ use fb_core_gpu::budget::{
 };
 use fb_core_gpu::device::{GpuResources, syevd_lwork};
 use fb_core_gpu::flow::{
-    Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
+    Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View, WriteScratch,
 };
 use fb_scf::{EIGENVALUE_FLOOR, Orthogonalizer};
 
@@ -177,7 +177,7 @@ impl Step<Run> for Probe {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

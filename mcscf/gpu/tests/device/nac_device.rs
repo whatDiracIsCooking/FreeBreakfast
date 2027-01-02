@@ -30,8 +30,7 @@
 //!   element; that γ against the file's `trans_1`ᵀ in magnitude to 1e-6
 //!   (the C++ tree's RDM bar: the RDMs move with the CI at first order);
 //!   and `½ G[Dᵀ − D]` by `overlap_half_gradient` against the file's `csf`
-//!   to 1e-8 of `total`'s largest, which holds the ½ and the sign against
-//!   PySCF's `_nac_csf`.
+//!   to 1e-8 of `total`'s largest, which holds `_nac_csf`'s ½ and sign.
 //!
 //! Each comparison with PySCF is up to the one sign s_I s_J the two CI
 //! phases carry, taken from `hellmann_feynman` and held for the pair's `h`
@@ -100,6 +99,7 @@ use fb_core_gpu::budget::{
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
+    WriteScratch,
 };
 use fb_core_gpu::testing::{self, download_at, upload_at};
 use fb_integrals::df_eri::{ActiveSpaceInto, Bases, EriDims, EriManager, GradientInto, PassSize};
@@ -453,7 +453,7 @@ impl Step<Run> for EriS {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
@@ -1529,7 +1529,7 @@ impl Step<Run> for Probe {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

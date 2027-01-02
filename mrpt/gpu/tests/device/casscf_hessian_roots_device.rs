@@ -51,8 +51,7 @@
 //!   block and the dipole derivative against
 //!   `casscf_dipole_derivative.json`'s `h2o_631g_sa3_mixed`.
 //!
-//! (0.5, 0.3, 0.2)'s root 2 and three equal's root 1 are the fast tier's;
-//! the rest slow.
+//! (0.5, 0.3, 0.2)'s root 2 and three equal's root 1 are fast, the rest slow.
 
 #![expect(
     clippy::disallowed_macros,
@@ -78,6 +77,7 @@ use fb_core_gpu::budget::{
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
+    WriteScratch,
 };
 use fb_core_gpu::testing::{self, upload_at};
 use fb_integrals::df_eri::{Bases, EriDims, EriManager, PassSize};
@@ -303,7 +303,7 @@ macro_rules! no_files {
             _: &View<'_, Run, Self>,
             _: &mut Held<'_>,
             _: &StepStreams,
-            _: &Lease<'_>,
+            _: &WriteScratch<'_>,
         ) -> Status {
             Ok(())
         }

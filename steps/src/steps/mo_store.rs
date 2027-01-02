@@ -23,7 +23,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::triangle_len;
 use fb_core_gpu::budget::{Budget, HeapBuf, Lease};
 use fb_core_gpu::device::part;
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_integrals::df_eri::EriManager;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -318,7 +318,7 @@ impl Step<MainBus> for MoStoreStep {
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
-        scratch: &Lease<'_>,
+        scratch: &WriteScratch<'_>,
     ) -> Status {
         files::write(out, view, held, streams, scratch)
     }

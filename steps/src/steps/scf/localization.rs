@@ -90,7 +90,7 @@
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Layout, Lease, LockId};
 use fb_core_gpu::device::{GpuResources, PartMut, part, syevd_lwork};
-use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
@@ -360,7 +360,7 @@ impl Step<MainBus> for LocalizationStep {
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
-        scratch: &Lease<'_>,
+        scratch: &WriteScratch<'_>,
     ) -> Status {
         files::write(out, view, held, streams, scratch)
     }
@@ -746,7 +746,7 @@ pub(crate) mod tests {
             _: &View<'_, MainBus, Self>,
             _: &mut Held<'_>,
             _: &StepStreams,
-            _: &Lease<'_>,
+            _: &WriteScratch<'_>,
         ) -> Status {
             Ok(())
         }

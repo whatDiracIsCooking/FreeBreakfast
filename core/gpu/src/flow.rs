@@ -9,8 +9,7 @@
 //! on the `MainBus`.
 //!
 //! - [`Step`]: one config table, one slot, `mem_budget`, `compute`, `load`
-//!   and `write`;
-//!   [`Slot`], its `Output` behind a lock used plainly, and its
+//!   and `write`; [`Slot`], its `Output` behind a lock used plainly, and its
 //!   [`StepStreams`], the streams the wrapper made for it.
 //! - [`View`]: what `compute` reads, the shared setup and the `Output`s of the
 //!   steps its [`Step::Reads`] names, and nothing else.
@@ -20,6 +19,7 @@
 //! - [`Dag`], [`Plan`]: the steps a config asks for, checked to close
 //!   and built over rustflow's [`Executor`], [`Plan::budget`] then
 //!   [`Plan::execute`], which a replay calls again.
+//! - [`WriteScratch`]: a `write`'s scratch, the staging of its downloads.
 //! - [`fan_out`]: an all-GPU step's inner work, one scoped thread per GPU.
 //! - [`Scope`], what [`scope!`](crate::scope) opens: a step's timed span,
 //!   recorded into its [`StepTime::scopes`] as a [`ScopeTime`] row.
@@ -58,7 +58,7 @@
 //! use std::sync::Arc;
 //! use fb_core_gpu::budget::{Backing, Budget, Cap, Caps, Lease, Ledger};
 //! use fb_core::error_handling::{Result, Status};
-//! use fb_core_gpu::flow::{Bus, Dag, Executor, Held, Locks, Slot, Step, StepStreams, View};
+//! use fb_core_gpu::flow::{Bus, Dag, Executor, Held, Locks, Slot, Step, StepStreams, View, WriteScratch};
 //!
 //! struct Run { ledger: Ledger, locks: Locks, n: Slot<usize>, twice: Slot<usize> }
 //! impl Bus for Run {
@@ -82,7 +82,7 @@
 //!         Ok(())
 //!     }
 //! #     fn load(_: &mut usize, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { unreachable!() }
-//! #     fn write(_: &usize, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
+//! #     fn write(_: &usize, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &WriteScratch<'_>) -> Status { Ok(()) }
 //! }
 //!
 //! #[derive(Clone, Copy)]
@@ -99,7 +99,7 @@
 //!         Ok(())
 //!     }
 //! #     fn load(_: &mut usize, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { unreachable!() }
-//! #     fn write(_: &usize, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
+//! #     fn write(_: &usize, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &WriteScratch<'_>) -> Status { Ok(()) }
 //! }
 //!
 //! let cap = Cap { written: None, used: 1 << 30, reading: None };
@@ -128,6 +128,7 @@ mod scope;
 mod tests;
 mod upload;
 mod wrapper;
+mod write;
 
 use std::any::Any;
 use std::marker::PhantomData;
@@ -156,6 +157,7 @@ pub use upload::{staging, upload, upload_triangle};
 #[cfg(feature = "test-support")]
 pub use wrapper::controls;
 pub use wrapper::{GpuStreams, Held, StepStreams};
+pub use write::{Staging, WriteEnd, WriteScratch};
 
 use crate::budget::{Budget, Demand, Ledger, ManagerId, locked};
 use crate::device::GpuResources;
@@ -401,7 +403,7 @@ impl<O> Deref for Read<'_, O> {
 /// ```compile_fail,E0046
 /// # use fb_core_gpu::budget::{Budget, Lease, Ledger};
 /// # use fb_core::error_handling::{Result, Status};
-/// # use fb_core_gpu::flow::{Bus, Held, Locks, Slot, Step, StepStreams, View};
+/// # use fb_core_gpu::flow::{Bus, Held, Locks, Slot, Step, StepStreams, View, WriteScratch};
 /// # struct Run { ledger: Ledger, locks: Locks, a: Slot<f64> }
 /// # impl Bus for Run {
 /// #     type Shared = ();
@@ -421,7 +423,7 @@ impl<O> Deref for Read<'_, O> {
 ///         Ok(())
 ///     }
 /// #     fn load(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { unreachable!() }
-/// #     fn write(_: &f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
+/// #     fn write(_: &f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &WriteScratch<'_>) -> Status { Ok(()) }
 /// }
 /// ```
 pub trait Request: Default + Clone + Send + Sync + 'static {
@@ -443,7 +445,7 @@ impl Request for () {
 /// ```compile_fail,E0046
 /// # use fb_core_gpu::budget::{Budget, Lease, Ledger};
 /// # use fb_core::error_handling::{Result, Status};
-/// # use fb_core_gpu::flow::{Bus, Held, Locks, Slot, Step, StepStreams, View};
+/// # use fb_core_gpu::flow::{Bus, Held, Locks, Slot, Step, StepStreams, View, WriteScratch};
 /// # struct Run { ledger: Ledger, locks: Locks, a: Slot<f64> }
 /// # impl Bus for Run {
 /// #     type Shared = ();
@@ -552,11 +554,11 @@ pub trait Step<B: Bus>: Copy + Send + Sync + 'static {
     /// [`Step::compute`] or [`Step::load`] returned without error, where
     /// [`Bus::writes`] says so, under the step's locks and before the
     /// step-end sync: nothing the body returns reaches it. `scratch` is
-    /// a lease of the step's region taken again, nothing carved in it, so
-    /// the write relies on nothing the body left there; what the body
-    /// enqueued is still in flight, and a write's device read joins the
-    /// step's streams before it. Required: a step with no file writes
-    /// nothing in it.
+    /// the pinned staging of its downloads, on the step's region leased
+    /// again, nothing carved; what the body enqueued is still in flight,
+    /// and may read those bytes, so the write has a slice of them only from
+    /// a download behind the step's every stream ([`WriteScratch`]).
+    /// Required: a step with no file writes nothing in it.
     ///
     /// # Errors
     /// A file that cannot be written, or a download's failure.
@@ -565,7 +567,7 @@ pub trait Step<B: Bus>: Copy + Send + Sync + 'static {
         view: &View<'_, B, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
-        scratch: &crate::budget::Lease<'_>,
+        scratch: &WriteScratch<'_>,
     ) -> Status;
 }
 
@@ -678,7 +680,7 @@ tuple!(T0 0, T1 1, T2 2, T3 3, T4 4, T5 5, T6 6, T7 7, T8 8, T9 9, T10 10, T11 1
 /// ```compile_fail,E0277
 /// # use fb_core_gpu::budget::{Budget, Lease, Ledger};
 /// # use fb_core::error_handling::{Result, Status};
-/// # use fb_core_gpu::flow::{Bus, Demands, Held, Locks, Slot, Step, StepStreams, View};
+/// # use fb_core_gpu::flow::{Bus, Demands, Held, Locks, Slot, Step, StepStreams, View, WriteScratch};
 /// # struct Run { ledger: Ledger, locks: Locks, a: Slot<f64>, b: Slot<f64> }
 /// # impl Bus for Run {
 /// #     type Shared = ();
@@ -697,7 +699,7 @@ tuple!(T0 0, T1 1, T2 2, T3 3, T4 4, T5 5, T6 6, T7 7, T8 8, T9 9, T10 10, T11 1
 /// #     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
 /// #     fn compute(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
 /// #     fn load(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { unreachable!() }
-/// #     fn write(_: &f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
+/// #     fn write(_: &f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &WriteScratch<'_>) -> Status { Ok(()) }
 /// # }
 /// #[derive(Clone, Copy)]
 /// struct B;
@@ -715,7 +717,7 @@ tuple!(T0 0, T1 1, T2 2, T3 3, T4 4, T5 5, T6 6, T7 7, T8 8, T9 9, T10 10, T11 1
 ///         Ok(())
 ///     }
 /// #     fn load(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { unreachable!() }
-/// #     fn write(_: &f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
+/// #     fn write(_: &f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &WriteScratch<'_>) -> Status { Ok(()) }
 /// }
 /// ```
 pub struct Demands<'a, B: Bus, S: Step<B>> {
@@ -814,7 +816,7 @@ pub(crate) fn request_of<B: Bus, S: Step<B>>(folded: Option<&Folded>) -> S::Requ
 /// ```compile_fail,E0277
 /// # use fb_core_gpu::budget::{Budget, Lease, Ledger};
 /// # use fb_core::error_handling::{Result, Status};
-/// # use fb_core_gpu::flow::{Bus, Held, Locks, Slot, Step, StepStreams, View};
+/// # use fb_core_gpu::flow::{Bus, Held, Locks, Slot, Step, StepStreams, View, WriteScratch};
 /// # struct Run { ledger: Ledger, locks: Locks, a: Slot<f64>, b: Slot<f64> }
 /// # impl Bus for Run {
 /// #     type Shared = ();
@@ -833,7 +835,7 @@ pub(crate) fn request_of<B: Bus, S: Step<B>>(folded: Option<&Folded>) -> S::Requ
 /// #     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
 /// #     fn compute(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
 /// #     fn load(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { unreachable!() }
-/// #     fn write(_: &f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
+/// #     fn write(_: &f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &WriteScratch<'_>) -> Status { Ok(()) }
 /// # }
 /// #[derive(Clone, Copy)]
 /// struct B;
@@ -849,7 +851,7 @@ pub(crate) fn request_of<B: Bus, S: Step<B>>(folded: Option<&Folded>) -> S::Requ
 ///         Ok(())
 ///     }
 /// #     fn load(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { unreachable!() }
-/// #     fn write(_: &f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
+/// #     fn write(_: &f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &WriteScratch<'_>) -> Status { Ok(()) }
 /// }
 /// ```
 ///
@@ -859,7 +861,7 @@ pub(crate) fn request_of<B: Bus, S: Step<B>>(folded: Option<&Folded>) -> S::Requ
 /// ```compile_fail,E0277
 /// # use fb_core_gpu::budget::{Budget, Lease, Ledger};
 /// # use fb_core::error_handling::{Result, Status};
-/// # use fb_core_gpu::flow::{Bus, Held, Locks, Reading, Slot, Step, StepStreams, View};
+/// # use fb_core_gpu::flow::{Bus, Held, Locks, Reading, Slot, Step, StepStreams, View, WriteScratch};
 /// # struct Run { ledger: Ledger, locks: Locks, a: Slot<f64>, b: Slot<f64> }
 /// # impl Bus for Run {
 /// #     type Shared = ();
@@ -882,7 +884,7 @@ pub(crate) fn request_of<B: Bus, S: Step<B>>(folded: Option<&Folded>) -> S::Requ
 /// #     fn mem_budget(_: &(), _: &Budget<'_>) -> Result<f64> { Ok(0.0) }
 /// #     fn compute(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
 /// #     fn load(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { unreachable!() }
-/// #     fn write(_: &f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
+/// #     fn write(_: &f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &WriteScratch<'_>) -> Status { Ok(()) }
 /// # }
 /// #[derive(Clone, Copy)]
 /// struct B;
@@ -898,7 +900,7 @@ pub(crate) fn request_of<B: Bus, S: Step<B>>(folded: Option<&Folded>) -> S::Requ
 ///         Ok(())
 ///     }
 /// #     fn load(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { unreachable!() }
-/// #     fn write(_: &f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
+/// #     fn write(_: &f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &WriteScratch<'_>) -> Status { Ok(()) }
 /// }
 /// ```
 ///
@@ -908,7 +910,7 @@ pub(crate) fn request_of<B: Bus, S: Step<B>>(folded: Option<&Folded>) -> S::Requ
 /// ```compile_fail,E0616
 /// # use fb_core_gpu::budget::{Budget, Lease, Ledger};
 /// # use fb_core::error_handling::{Result, Status};
-/// # use fb_core_gpu::flow::{Bus, Held, Locks, Slot, Step, StepStreams, View};
+/// # use fb_core_gpu::flow::{Bus, Held, Locks, Slot, Step, StepStreams, View, WriteScratch};
 /// # struct Run { ledger: Ledger, locks: Locks, b: Slot<f64> }
 /// # impl Bus for Run {
 /// #     type Shared = ();
@@ -930,7 +932,7 @@ pub(crate) fn request_of<B: Bus, S: Step<B>>(folded: Option<&Folded>) -> S::Requ
 ///         Ok(())
 ///     }
 /// #     fn load(_: &mut f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { unreachable!() }
-/// #     fn write(_: &f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
+/// #     fn write(_: &f64, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &WriteScratch<'_>) -> Status { Ok(()) }
 /// }
 /// ```
 pub struct View<'a, B: Bus, S: Step<B>> {

@@ -29,7 +29,7 @@
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease, rows_under};
-use fb_core_gpu::flow::{Demands, Held, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Slot, Step, StepStreams, View, WriteScratch};
 use fb_integrals_host::hessian_store::{HessianLayout, POTENTIAL_PAIR_BOUND};
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_scf::cubic::{
@@ -227,7 +227,7 @@ impl Step<MainBus> for OneElectronCubicStep {
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
-        scratch: &Lease<'_>,
+        scratch: &WriteScratch<'_>,
     ) -> Status {
         files::write(out, view, held, streams, scratch)
     }

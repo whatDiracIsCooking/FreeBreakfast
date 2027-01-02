@@ -43,7 +43,7 @@ use fb_core_gpu::device::{
     DeviceSlice, OP_N, OP_T, Part, PartMut, part, sync_meter, wwr_blas_operation,
 };
 use fb_core_gpu::flow::{
-    Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
+    Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View, WriteScratch,
 };
 use fb_recipes::FB_HESSENBERG_QR_MAX_ORDER;
 use fb_recipes::davidson::{Davidson, Preconditioner, Start};
@@ -284,7 +284,7 @@ impl<const S: usize> Step<Run> for Probe<S> {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

@@ -14,11 +14,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, Kind, Layout, Lease, Ledger, LockId, ManagerId, Span,
+    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, Span,
 };
 use fb_core_gpu::device::sync_meter;
 use fb_core_gpu::flow::{
-    Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
+    Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View, WriteScratch,
 };
 
 /// Held by each test for its whole length: the host-wait count is the
@@ -32,11 +32,17 @@ static RECORD: fb_core_gpu::budget::AllocationRecord = fb_core_gpu::budget::Allo
 
 const N: usize = 1024;
 
+/// The bytes W's body fills again and again ahead of its upload.
+const BUSY: usize = 64 << 20;
+
 struct Card {
     ledger: Ledger,
     locks: Locks,
     x: Slot<Out>,
     y: Slot<Out>,
+    w: Slot<Written>,
+    /// [`Bus::writes`].
+    writes: bool,
     /// [`Bus::sync_stages`].
     sync_stages: bool,
 }
@@ -62,6 +68,9 @@ impl Bus for Card {
     }
     fn sync_stages(&self) -> bool {
         self.sync_stages
+    }
+    fn writes(&self, _: &'static str) -> bool {
+        self.writes
     }
 }
 
@@ -129,7 +138,7 @@ impl Step<Card> for X {
         _: &View<'_, Card, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
@@ -192,10 +201,121 @@ impl Step<Card> for Y {
         _: &View<'_, Card, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
+}
+
+/// What W's body left on the device, and what its write read of it.
+struct Written {
+    /// The body's upload, from the staging the write then reads into.
+    up: DeviceBuf<f64>,
+    /// Filled with zeros by the body.
+    zero: DeviceBuf<f64>,
+    /// The write's two reads, `zero` then `up`.
+    read: Mutex<Vec<f64>>,
+}
+
+/// A step over two GPUs of one card whose body uploads gpu0's staging on
+/// gpu1's own stream, behind enough work that it is in flight when the
+/// body returns, and whose write reads into that staging.
+#[derive(Clone, Copy)]
+struct W;
+impl Step<Card> for W {
+    const NAME: &'static str = "w";
+    const STREAMS: usize = 2;
+    type Output = Written;
+    type Reads = ();
+    type Request = ();
+    fn slot(bus: &Card) -> &Slot<Written> {
+        &bus.w
+    }
+    fn placement(_: &()) -> Placement {
+        Placement::AllGpus
+    }
+    fn mem_budget(_: &(), budget: &Budget<'_>) -> Result<Written> {
+        budget.scratch(0, Kind::Pinned, layout().0.bytes());
+        budget.scratch(1, Kind::Device, BUSY);
+        budget.locks([LockId::Gpu(0), LockId::Gpu(1)]);
+        Ok(Written {
+            up: budget.device(0, N),
+            zero: budget.device(0, N),
+            read: Mutex::default(),
+        })
+    }
+    fn compute(
+        out: &mut Written,
+        _: &View<'_, Card, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let mut staged = scratch.pinned(0, layout().2);
+        staged.fill(7.0);
+        let mut busy = scratch.device(1, Layout::new().span::<u8>(BUSY));
+        let own = held.gpu(1).stream();
+        for _ in 0..64 {
+            own.fill(&mut busy, 0)?;
+        }
+        // Left in flight, its host end leaked until the lease drops.
+        drop(own.upload(&mut out.up, staged)?);
+        streams.gpus()[0].streams()[1].stream().zero(&mut out.zero)
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Card, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        out: &Written,
+        _: &View<'_, Card, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &WriteScratch<'_>,
+    ) -> Status {
+        let end = scratch.end(held, streams, 0)?;
+        let mut read = out.read.lock().unwrap_or_else(PoisonError::into_inner);
+        let staged = end.read(end.staging(layout().2), &out.zero)?;
+        read.extend_from_slice(&staged);
+        let staged = end.read(staged.into(), &out.up)?;
+        read.extend_from_slice(&staged);
+        Ok(())
+    }
+}
+
+/// A write's reads run behind the step's work on every stream it has and
+/// on the own stream of every GPU it holds ([`WriteScratch::end`]): the
+/// body's upload of the staging, left in flight on another GPU's own
+/// stream, took the body's bytes and not the write's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_writes_read_waits_for_a_copy_of_its_staging_on_another_gpus_stream() {
+    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    let caps = Caps::read(&[0, 0], &[None, None], None, Backing::Real).unwrap();
+    let bus = Arc::new(Card {
+        ledger: Ledger::new(caps, Backing::Real, vec![0, 0], false),
+        locks: Locks::new(&[0, 0]),
+        x: Slot::new(),
+        y: Slot::new(),
+        w: Slot::new(),
+        writes: true,
+        sync_stages: false,
+    });
+    let mut dag = Dag::new();
+    dag.add(W);
+    let plan = dag.build(bus).unwrap();
+    let executor = Executor::new(2);
+    plan.budget(&executor).unwrap();
+    plan.execute(&executor).unwrap();
+    let w = plan.output(W);
+    let read = w.read.lock().unwrap();
+    assert_eq!(read[..N], [0.0; N], "the first read");
+    assert_eq!(read[N..], [7.0; N], "the body's upload");
 }
 
 #[test]
@@ -208,6 +328,8 @@ fn the_wrapper_takes_the_locks_by_rank_and_fills_device_scratch_with_nan() {
         locks: Locks::new(&[0]),
         x: Slot::new(),
         y: Slot::new(),
+        w: Slot::new(),
+        writes: false,
         sync_stages: false,
     });
     let mut dag = Dag::new();
@@ -251,6 +373,8 @@ fn the_wrapper_waits_once_per_gpu_and_never_before_run() {
         locks: Locks::new(&[0]),
         x: Slot::new(),
         y: Slot::new(),
+        w: Slot::new(),
+        writes: false,
         sync_stages: false,
     });
     let mut dag = Dag::new();
@@ -287,6 +411,8 @@ fn a_stage_syncs_at_its_end_only_under_sync_stages() {
             locks: Locks::new(&[0]),
             x: Slot::new(),
             y: Slot::new(),
+            w: Slot::new(),
+            writes: false,
             sync_stages,
         });
         let mut dag = Dag::new();

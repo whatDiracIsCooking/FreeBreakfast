@@ -73,7 +73,9 @@ use std::sync::Arc;
 use fb_core::error_handling::{Result, Status};
 use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{Backing, Budget, Lease, Ledger, bytes, live_bytes};
-use fb_core_gpu::flow::{Bus, Dag, Executor, Held, Locks, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{
+    Bus, Dag, Executor, Held, Locks, Slot, Step, StepStreams, View, WriteScratch,
+};
 use fb_steps::{Config, ScfStep, run};
 
 /// The passes: the first, which pays for what a process keeps, and three
@@ -357,7 +359,7 @@ impl Step<Planted> for Leak {
         _: &View<'_, Planted, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

@@ -111,7 +111,7 @@ impl AllocationRecord {
     /// use std::sync::Arc;
     /// use fb_core::error_handling::{Result, Status};
     /// use fb_core_gpu::budget::{AllocationRecord, Backing, Budget, Cap, Caps, Lease, Ledger};
-    /// use fb_core_gpu::flow::{Bus, Dag, Executor, Held, Locks, Slot, Step, StepStreams, View};
+    /// use fb_core_gpu::flow::{Bus, Dag, Executor, Held, Locks, Slot, Step, StepStreams, View, WriteScratch};
     ///
     /// #[global_allocator]
     /// static RECORD: AllocationRecord = AllocationRecord;
@@ -137,7 +137,7 @@ impl AllocationRecord {
     ///         Ok(())
     ///     }
     /// #     fn load(_: &mut usize, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { unreachable!() }
-    /// #     fn write(_: &usize, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &Lease<'_>) -> Status { Ok(()) }
+    /// #     fn write(_: &usize, _: &View<'_, Run, Self>, _: &mut Held<'_>, _: &StepStreams, _: &WriteScratch<'_>) -> Status { Ok(()) }
     /// }
     ///
     /// AllocationRecord::report_only();

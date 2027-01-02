@@ -23,8 +23,7 @@
 //! manager, its active space PySCF's `sort_mo([2, 3, 5, 6])` as
 //! `tools/emit/casscf_gradient_reference.py` picks it; the CASSCF's
 //! minimum does not depend on the start's own convergence. Neither case is
-//! a slow one: each runs in about a second, under `docs/testing.md`'s
-//! 1.5 s ("Slow cases").
+//! slow: each runs in about a second (`docs/testing.md`, "Slow cases").
 //!
 //! **A caller's extra MO adjoint** (`docs/nevpt2_gradient.md`, "The
 //! derivative pass"; the section above [`AdjointS`]): its part of the
@@ -66,6 +65,7 @@ use fb_core_gpu::budget::{
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
+    WriteScratch,
 };
 use fb_core_gpu::testing::{self, download_at, upload_at};
 use fb_integrals::df_eri::{ActiveSpaceInto, Density, EriDims, EriManager, GradientInto, JkSum};
@@ -354,7 +354,7 @@ impl Step<Run> for EriS {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
@@ -711,7 +711,7 @@ impl Step<Run> for GradientS {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
@@ -1324,7 +1324,7 @@ impl Step<Run> for AdjointS {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
@@ -1899,7 +1899,7 @@ impl Step<Run> for PairsS {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

@@ -311,7 +311,7 @@ launch is below the line: a launch wrapper allocates nothing and syncs
 nothing. The named exceptions are each an `allow` at its call: a step
 reading a solver's flag after its last enqueue, a step's `write` reading a
 device array for its file after the step's last enqueue (the generic
-write's download, `steps/src/files.rs`), the `EriManager`'s ring waiting
+write's, through `fb_core_gpu::flow::WriteEnd::read`), the `EriManager`'s ring waiting
 on one ring buffer's copy, the eri build's screen reading its record
 bounds once per build (`Records::form`), a loop deciding on the host
 reading its turn's scalars once per turn, and `sync_stages`' sync at a

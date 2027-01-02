@@ -6,7 +6,7 @@
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, Kind, Lease};
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_mrpt::intermediates::Lowerings;
 use fb_mrpt::nevpt2::hessian_product::{
     pc_hessian_product_pool, qd_pc_uniform_hessian_product_pool, qd_sc_hessian_product_pool,
@@ -313,7 +313,7 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
-        scratch: &Lease<'_>,
+        scratch: &WriteScratch<'_>,
     ) -> Status {
         files::write(out, view, held, streams, scratch)
     }

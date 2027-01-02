@@ -597,7 +597,7 @@ nothing. A replay computes again and writes again.
 
 - **`write` takes what `compute` took and nothing `compute` returns:** the
   `Output` by shared reference, the `View`, the held guards, the streams
-  and the scratch lease. It writes what the `Output` holds. A loaded step
+  and the scratch, as a `WriteScratch`. It writes what the `Output` holds. A loaded step
   therefore writes like one that ran.
 - **A JSON record is built from the `Output`.** Every field of the SCF's
   `scf.json` is in the loop's outcome, which `ScfOutput` holds, or in the
@@ -613,13 +613,14 @@ nothing. A replay computes again and writes again.
 - **`write` relies on nothing scratch held when `compute` returned.** The
   lease is its staging, no more: the wrapper leases the step's region
   again for it, nothing carved, so a write may carve what the body
-  carved. What the body enqueued may still be in flight, so a write's
-  device read first joins every stream of the step on that GPU into the
-  one it reads on (the generic write's `end_stream`).
-- **A `write` joins the step's streams on a GPU and waits before the host
-  writes to pinned scratch there.** The body's lease ended with the body,
-  and a copy whose `Pending` it dropped may still be reading those bytes.
-  The generic write waits for its download into them.
+  carved.
+- **A `write` has a slice of its staging only from a joined download.**
+  A copy whose `Pending` the body dropped may still be reading those
+  bytes, so a `WriteScratch` has no `pinned` and no `device`. Its `end`
+  joins every stream of the step, and the own stream of every GPU it
+  holds, into the one its work on a GPU ends on; that `WriteEnd` carves a
+  `Staging`, no slice, and its `read` downloads into it, waits and returns
+  the slice.
 - **The GPUs are held through the write.** The default writes are n²
   arrays and small JSON; the big stores (`b.npy`, the MO store, the
   fitted pairs, the MP2 Γ) write only when asked.

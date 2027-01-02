@@ -27,7 +27,7 @@ pub(crate) mod rasci;
 use fb_ci::strings::{Space as CiSpace, StringSet};
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapBuf, Lease};
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_mcscf::ras;
 pub use options::KeepReference;
 use options::{CasciStart, RDM1, RECORD, record, report, set_record};
@@ -249,7 +249,7 @@ impl Step<MainBus> for CasciStep {
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
-        scratch: &Lease<'_>,
+        scratch: &WriteScratch<'_>,
     ) -> Status {
         files::write(out, view, held, streams, scratch)
     }

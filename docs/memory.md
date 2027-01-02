@@ -173,7 +173,8 @@ A `Pending` dropped unsynced leaks its host end: an owned buffer is never
 freed, and a `PinnedScratch`'s bytes stay carved until its lease drops,
 which for the body's is when the body returns, before the step-end sync.
 No other step has them before that sync, and the step's own `write`, which
-leases them again, waits before the host writes there
+leases them again, has a slice of them only from a `WriteEnd::read`, which
+has waited for the step's work
 ([`step.md`](step.md), "compute, load and write"). A host slice longer than its
 pinned end goes through it a piece of the end's length at a time,
 `Ring::upload_chunked` and `Ring::download_chunked`, each rewrite of the
@@ -419,7 +420,7 @@ library call's work buffer, a solver's subspace, build intermediates, the
 records and work lists. A step declares it in `mem_budget`,
 `budget.scratch(gpu, kind, bytes)`, which records a line and charges and
 allocates nothing; finish packs it, and the body is lent the region,
-and `write` the same region again, nothing carved
+and `write` the same region again, nothing carved, as a `WriteScratch`
 ([`step.md`](step.md), "compute, load and write").
 
 **Two steps' scratch overlaps only if they never run at once**: the

@@ -7,7 +7,7 @@ use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, Kind, Lease};
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_integrals::df_eri::{EriManager, PassSize};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::{adjoint_xy, derivative, df_cubic, exy, hessian_explicit, sa_terms};
@@ -280,7 +280,7 @@ impl Step<MainBus> for Nevpt2CubicResponseStep {
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
-        scratch: &Lease<'_>,
+        scratch: &WriteScratch<'_>,
     ) -> Status {
         files::write(out, view, held, streams, scratch)
     }

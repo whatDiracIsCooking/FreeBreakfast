@@ -3,8 +3,7 @@
 //! DF-CASSCF Hessian's pieces at a dynamically weighted root, composed from
 //! `fb_mcscf`'s functions as `fb-steps`' `casscf_response`,
 //! `casscf_df_hessian` and `casscf_hessian_response` call them, at a
-//! committed fixed point (C in the tree's AO order and the roots, read by
-//! [`fixed_point`]), no CASSCF re-converged.
+//! committed fixed point ([`fixed_point`]), no CASSCF re-converged.
 //!
 //! The plan is four steps over the bus [`Run`]: [`EriS`] builds the
 //! manager's B; [`ZS`] re-solves the CI at the committed orbitals (to
@@ -63,6 +62,7 @@ use fb_core_gpu::budget::{
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Read, Slot, Step, StepStreams, View,
+    WriteScratch,
 };
 use fb_core_gpu::testing::{self, download_at, upload_at};
 use fb_integrals::df_eri::{ActiveSpaceInto, Bases, EriDims, EriManager, PassSize};
@@ -273,7 +273,7 @@ macro_rules! no_files {
             _: &View<'_, Run, Self>,
             _: &mut Held<'_>,
             _: &StepStreams,
-            _: &Lease<'_>,
+            _: &WriteScratch<'_>,
         ) -> Status {
             Ok(())
         }

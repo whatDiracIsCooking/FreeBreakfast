@@ -3,7 +3,7 @@
 
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, Lease};
-use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 
 use super::{Densities, DensitiesOutput, Method, Mp2, budget_of, files_of, upload_both};
 use crate::bus::{Config, Dims, MainBus, Shared, StepTable};
@@ -64,7 +64,7 @@ impl Step<MainBus> for Densities<Mp2> {
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
-        scratch: &Lease<'_>,
+        scratch: &WriteScratch<'_>,
     ) -> Status {
         files::write(out, view, held, streams, scratch)
     }

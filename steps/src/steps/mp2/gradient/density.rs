@@ -14,7 +14,7 @@
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Layout, Lease, LockId, Span};
 use fb_core_gpu::device::part;
-use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, fan_out};
+use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, WriteScratch, fan_out};
 use fb_mp2::{DensityPhase, Pinned, Share, Sources};
 
 use super::{orbitals_of, slab_len};
@@ -340,7 +340,7 @@ impl Step<MainBus> for Mp2DensityStep {
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
-        scratch: &Lease<'_>,
+        scratch: &WriteScratch<'_>,
     ) -> Status {
         files::write(out, view, held, streams, scratch)
     }

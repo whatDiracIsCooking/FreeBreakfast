@@ -25,7 +25,7 @@ use crate::budget::{
 };
 use crate::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Reading, Request, Slot, Step,
-    StepStreams, View, locked,
+    StepStreams, View, WriteScratch, locked,
 };
 
 /// The allocation record: every body the wrapper calls in this binary is
@@ -280,7 +280,7 @@ macro_rules! fake {
                 _: &View<'_, TestBus, Self>,
                 _: &mut Held<'_>,
                 _: &StepStreams,
-                _: &Lease<'_>,
+                _: &WriteScratch<'_>,
             ) -> Status {
                 Ok(())
             }
@@ -356,7 +356,7 @@ impl Step<TestBus> for Maybe {
         _: &View<'_, TestBus, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
@@ -412,7 +412,7 @@ impl Step<TestBus> for Wants {
         _: &View<'_, TestBus, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
@@ -881,7 +881,7 @@ impl<const I: usize> Step<Pair> for OnGpu0<I> {
         _: &View<'_, Pair, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
@@ -1223,11 +1223,11 @@ impl Step<Calls> for Called {
         view: &View<'_, Calls, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        scratch: &Lease<'_>,
+        scratch: &WriteScratch<'_>,
     ) -> Status {
         let held = view.shared().locks.managers[0].try_lock().is_err();
         locked(out).push(if held { "write" } else { "write, released" });
-        let _carved = scratch.device(0, span(0).1);
+        let _carved = scratch.lease.device(0, span(0).1);
         std::thread::sleep(Duration::from_millis(1));
         Ok(())
     }

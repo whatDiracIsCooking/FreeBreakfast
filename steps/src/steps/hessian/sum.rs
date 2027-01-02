@@ -19,7 +19,7 @@ use std::marker::PhantomData;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::{max_abs, sum_rule, symmetrize};
 use fb_core_gpu::budget::{Budget, Kind, Lease, LockId};
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_core_gpu::scope;
 use fb_integrals_host::df_metric_hessian::metric_hessian;
 use fb_integrals_host::r_moment::components;
@@ -239,7 +239,7 @@ where
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
-        scratch: &Lease<'_>,
+        scratch: &WriteScratch<'_>,
     ) -> Status {
         files::write(out, view, held, streams, scratch)
     }

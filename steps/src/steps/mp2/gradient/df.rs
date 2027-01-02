@@ -13,7 +13,7 @@
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Layout, Lease, Span};
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{Columns, EriManager};
 use fb_mp2::df_gradient::{self, Exchange, Sources, Stores};
@@ -314,7 +314,7 @@ impl Step<MainBus> for DfGradient<Mp2> {
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
-        scratch: &Lease<'_>,
+        scratch: &WriteScratch<'_>,
     ) -> Status {
         files::write(out, view, held, streams, scratch)
     }

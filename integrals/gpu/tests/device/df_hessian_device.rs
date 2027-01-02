@@ -9,8 +9,7 @@
 //! on one GPU, or on every GPU of a list, as the steps run them: one that
 //! builds the manager's B from the host's metric, and a probe that calls
 //! the gradient pass (for the pairs and W) or the explicit pass. A lease's
-//! records are carved once a run, so each plan's probe makes one manager's
-//! call.
+//! records are carved once a run, so each plan's probe makes one call.
 //!
 //! - **Against the gradient's difference.** The pass's term,
 //!   `Σ Γ d²(mn|P)/dR_x dR_y`, against a central difference (h = 1e-4
@@ -116,6 +115,7 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Lease, Ledger, LockId, Manage
 use fb_core_gpu::device::{OP_N, OP_T, part};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
+    WriteScratch,
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
@@ -363,7 +363,7 @@ impl Step<Run> for EriS {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
@@ -681,7 +681,7 @@ impl Step<Run> for Probe {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
@@ -1724,7 +1724,7 @@ impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

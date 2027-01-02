@@ -15,7 +15,7 @@
 use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Layout, Lease};
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_integrals::df_eri::EriManager;
 use fb_mp2::Lagrangian;
 use fb_mp2::lagrangian::{Integrals, Results, Sources, Work};
@@ -292,7 +292,7 @@ impl Step<MainBus> for Mp2LagrangianStep {
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
-        scratch: &Lease<'_>,
+        scratch: &WriteScratch<'_>,
     ) -> Status {
         files::write(out, view, held, streams, scratch)
     }

@@ -68,6 +68,7 @@ use fb_core_gpu::budget::{
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
+    WriteScratch,
 };
 use fb_core_gpu::testing::{self, upload_at};
 use fb_integrals::df_eri::{Bases, EriDims, EriManager};
@@ -394,7 +395,7 @@ macro_rules! no_files {
             _: &View<'_, Run, Self>,
             _: &mut Held<'_>,
             _: &StepStreams,
-            _: &Lease<'_>,
+            _: &WriteScratch<'_>,
         ) -> Status {
             Ok(())
         }

@@ -36,7 +36,7 @@ use std::marker::PhantomData;
 
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Lease};
-use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View, WriteScratch};
 use fb_integrals_host::df_gradient::one_electron_sweep;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -220,7 +220,7 @@ where
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
-        scratch: &Lease<'_>,
+        scratch: &WriteScratch<'_>,
     ) -> Status {
         files::write(out, view, held, streams, scratch)
     }

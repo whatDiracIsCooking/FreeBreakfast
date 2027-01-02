@@ -35,7 +35,7 @@ use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::third_derivative::{Rotations, Spans, ThirdDerivative};
 use fb_mrpt::nevpt2::cubic_response::qd_z_share::{qd_z_share, qd_z_share_scratch};
@@ -217,7 +217,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         _: &View<'_, Run<ProbeOutput, Extra>, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

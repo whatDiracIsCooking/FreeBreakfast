@@ -31,7 +31,9 @@
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapBuf, Kind, Lease, LockId, PinnedScratch};
-use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, staging, upload};
+use fb_core_gpu::flow::{
+    Held, Placement, Slot, Step, StepStreams, View, WriteScratch, staging, upload,
+};
 use fb_io::sad::builtin_sad_density;
 use fb_stamps::SadStampLookup;
 use orbitals::{check_orbitals, orbitals_density, orbitals_layout};
@@ -261,7 +263,7 @@ impl Step<MainBus> for GuessStep {
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
-        scratch: &Lease<'_>,
+        scratch: &WriteScratch<'_>,
     ) -> Status {
         files::write(out, view, held, streams, scratch)
     }
