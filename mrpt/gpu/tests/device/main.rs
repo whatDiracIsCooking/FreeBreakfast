@@ -186,6 +186,7 @@ mod nevpt2_lambda_target_device;
 mod nevpt2_line_step_device;
 mod nevpt2_nac_antisymmetry_device;
 mod nevpt2_nac_device;
+mod nevpt2_one_index_adjoint_device;
 mod nevpt2_open_shell_device;
 mod nevpt2_pc_adjoint_device;
 mod nevpt2_pc_couplings_hvp_device;
