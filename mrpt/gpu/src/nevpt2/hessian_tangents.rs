@@ -42,13 +42,13 @@
 
 use std::ops::DerefMut;
 
-use contracts::debug_requires;
+use contracts::{debug_requires, requires};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core::{eq, le};
+use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, part, part_mut,
-    split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, blas_extent, part,
+    part_mut, split_at_mut,
 };
 use fb_core_gpu::turn_read;
 use fb_mcscf::orbital_pairs::Pairs;
@@ -258,6 +258,78 @@ pub fn tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     Ok(out)
 }
 
+/// Adds the one-index transform by `t` onto `h_out` and `b_out`, on
+/// `gpu`'s stream: `tᵀ h + h t`, and `B_Q t + tᵀ B_Q` for every Q.
+///
+/// It is the transform [`tangents`] takes by τ^x + κ^x. `h_mo` and `b_mo`
+/// are [`tangents`]', each matrix symmetric; `t` is any `n_mo²` matrix,
+/// column-major. It takes no scratch.
+///
+/// # Errors
+/// A gemm's failure.
+#[requires(fits_i32!(f.counts.aux.checked_mul(f.n_mo())), "B's rows (Q, p) within the BLAS's i32")]
+#[debug_requires(
+    eq!(h_mo.len(), f.n_mo() * f.n_mo()) && eq!(t.len(), h_mo.len()) && eq!(h_out.len(), h_mo.len()),
+    "h, t and the transform of h are n_mo²"
+)]
+#[debug_requires(
+    eq!(b_mo.len(), f.counts.aux * f.n_mo() * f.n_mo()) && eq!(b_out.len(), b_mo.len()),
+    "B and its transform are n_aux n_mo²"
+)]
+#[track_caller]
+pub fn one_index(
+    gpu: &GpuResources,
+    f: &Functional,
+    h_mo: Part<'_, f64>,
+    b_mo: Part<'_, f64>,
+    t: &impl DeviceSlice<f64>,
+    h_out: &mut impl DeviceSliceMut<f64>,
+    b_out: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let transform = Transform {
+        gpu,
+        sizes: Sizes::new(f)?,
+        h_mo: &h_mo,
+        b_mo: &b_mo,
+    };
+    transform.one_index(t, h_out, b_out)
+}
+
+/// Writes the adjoint of [`one_index`]'s B part at Λ̇ into `out`, `n_mo²`
+/// column-major, on `gpu`'s stream.
+///
+/// ```text
+/// O*_B(Λ̇) = Σ_Q (B_Q Λ̇_Qᵀ + B_Qᵀ Λ̇_Q) = 2 Σ_Q B_Q Λ̇_Q      ⟨O*_B(Λ̇), t⟩ = ⟨Λ̇, O(B, t)⟩
+/// ```
+///
+/// for any `t`. The second form holds because every B_Q and every Λ̇_Q is
+/// symmetric in its orbital pair, which the caller owes and nothing here
+/// checks: at a Λ̇ that is not, `out` is not the adjoint. `lambda` is one
+/// direction's, in `b_mo`'s layout, `[p][q][Q]`. One gemm over B as the
+/// `(n_aux n_mo) × n_mo` matrix of rows (Q, p), with no scratch; what
+/// `out` held is not read.
+///
+/// # Errors
+/// The gemm's failure.
+#[requires(fits_i32!(f.counts.aux.checked_mul(f.n_mo())), "B's rows (Q, p) within the BLAS's i32")]
+#[debug_requires(
+    eq!(b_mo.len(), f.counts.aux * f.n_mo() * f.n_mo()) && eq!(lambda.len(), b_mo.len()),
+    "B and Λ̇ are n_aux n_mo²"
+)]
+#[debug_requires(eq!(out.len(), f.n_mo() * f.n_mo()), "the adjoint is n_mo²")]
+#[track_caller]
+pub fn one_index_adjoint(
+    gpu: &GpuResources,
+    f: &Functional,
+    b_mo: &impl DeviceSlice<f64>,
+    lambda: &impl DeviceSlice<f64>,
+    out: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let Sizes { mi: m, qi: q, .. } = Sizes::new(f)?;
+    let qm = q * m;
+    gpu.gemm(OP_T, OP_N, m, m, qm, 2.0, b_mo, qm, lambda, qm, 0.0, out, m)
+}
+
 /// `n_mo` and `n_aux`, and the same as the BLAS's extents.
 #[derive(Clone, Copy)]
 struct Sizes {
@@ -269,6 +341,20 @@ struct Sizes {
     mi: i32,
     /// `n_aux` as the BLAS takes it.
     qi: i32,
+}
+
+impl Sizes {
+    /// The extents over `f`'s orbitals, each narrowed alone; that their
+    /// product fits is the caller's contract.
+    fn new(f: &Functional) -> Result<Self> {
+        let (m, q) = (f.n_mo(), f.counts.aux);
+        Ok(Self {
+            m,
+            q,
+            mi: blas_extent("nevpt2 one-index: n_mo", m)?,
+            qi: blas_extent("nevpt2 one-index: n_aux", q)?,
+        })
+    }
 }
 
 /// f's core and virtual blocks, row-major, as [`kappa_oo`] reads them.
