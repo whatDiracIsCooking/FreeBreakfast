@@ -49,8 +49,9 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 ///    orbital, the active-space integrals, γ and Γ and the Fock matrices;
 ///    M¹, S^x and h^x from `hessian_shell`'s store;
 /// 2. t_i in the coordinates (the parent module's "The coordinates"), a
-///    run of atoms at a time: [`derivative::Tenants::integrals`]' (h^x,
-///    τ^x, W^x), then
+///    run of atoms at a time:
+///    [`derivative::Tenants::integrals`](fb_mcscf::derivative::Tenants::integrals)'
+///    (h^x, τ^x, W^x), then
 ///    [`tangents`](fb_mrpt::nevpt2::hessian_tangents::tangents) at λ^x,
 ///    into the Cartesian ḣ, Ḃ and κ of the run, which
 ///    [`accumulate`](fb_mrpt::nevpt2::hessian::accumulate) takes into the
@@ -81,9 +82,11 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 ///    adjoint (h̄, Λ);
 /// 6. the Z terms at its (Z, z) (`docs/nevpt2_hessian.md`, "The Z terms"):
 ///    the operator at Z of one root of weight 1, I^x Z by
-///    [`sa_terms::Tenants::lxl`] with no right-hand side, against λ^y in
-///    both orders; Λᵀ (Z·∂²g) Λ by its action; and L_AB by
-///    [`sa_terms::Tenants::lxy`] at the point.
+///    [`sa_terms::Tenants::lxl`](fb_mcscf::sa_terms::Tenants::lxl) with no
+///    right-hand side, against λ^y in both orders; Λᵀ (Z·∂²g) Λ by its
+///    action; and L_AB by
+///    [`sa_terms::Tenants::lxy`](fb_mcscf::sa_terms::Tenants::lxy) at the
+///    point.
 ///
 /// **A QD state** (`docs/nevpt2_hessian.md`, "The QD Hessian")
 /// takes every root of the average at its weights: γ, Γ and f at the
