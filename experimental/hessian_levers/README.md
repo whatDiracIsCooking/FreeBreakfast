@@ -5,7 +5,8 @@ DF-MP2, DF-CCSD, CASSCF and NEVPT2. The milestone prototypes levers on
 their memory and their time here, over the crates' public API, and changes
 no workspace crate. A private function a prototype needs is copied in, and
 its page says from where and at which commit. All numbers are CUDA, on one
-card, the RTX 3080 (10 GiB).
+card, the RTX 3080 (10 GiB), but `mp2_response.md`'s, which are HIP, on the
+RX 9060 XT (16 GiB), its "today" too. The two cards' seconds share no table.
 
 | Page | Issue | Binary | What |
 |---|---|---|---|
@@ -20,7 +21,7 @@ card, the RTX 3080 (10 GiB).
 | [`casscf_response.md`](casscf_response.md) | #7858 | `casscf_response` | The CASSCF response solved over an explicit orbital Hessian |
 | [`ccsd_solves.md`](ccsd_solves.md) | #7859 | `ccsd_solves` | DF-CCSD's first-order amplitude solves in fewer sigmas: a start, preconditioners, and the DIIS restart's cause |
 | [`ccsd_products.md`](ccsd_products.md) | #7860 | `ccsd_products` | DF-CCSD's per-coordinate host products by threaded dgemm and on the GPU |
-| `mp2_response.md` (to come) | #7861 | `mp2_response` | DF-MP2's first-order response phase without rebuilding the zeroth-order amplitudes |
+| [`mp2_response.md`](mp2_response.md) | #7861 | `mp2_response` | DF-MP2's first-order response phase without rebuilding the zeroth-order amplitudes |
 | `cross_terms.md` (to come) | #7862 | `cross_terms` | `df_hessian`'s cross terms with the half-transformed integrals held across walks |
 
 ## Adding a prototype
