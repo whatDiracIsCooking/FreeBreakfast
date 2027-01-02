@@ -13,7 +13,7 @@ card, the RTX 3080 (10 GiB).
 | [`baseline.md`](baseline.md) (#7906's, to come) | #7906 | `fbf` alone | Today's bytes, counts and seconds of the five Hessians |
 | [`phi_batched.md`](phi_batched.md) | #7854 | `phi_batched` | NEVPT2's z^c term Φ differentiated in batches of aux rows |
 | [`directions.md`](directions.md) | #7855 | `directions` | The NEVPT2 Hessian's product a batch of directions at a time, with no stored derivative of B |
-| `pc_walk.md` (to come) | #7856 | `pc_walk` | PC-NEVPT2's second-order walk over several directions at once |
+| [`pc_walk.md`](pc_walk.md) | #7856 | `pc_walk` | PC-NEVPT2's second-order walk over several directions at once |
 | [`stages.md`](stages.md) | #7857 | `stages/model.py`, no crate | One step's stages sharing device memory: a budget extension against splitting the step |
 | `casscf_response.md` (to come) | #7858 | `casscf_response` | The CASSCF response solved over an explicit orbital Hessian |
 | `ccsd_solves.md` (to come) | #7859 | `ccsd_solves` | DF-CCSD's first-order amplitude solves in fewer and cheaper sigmas |
