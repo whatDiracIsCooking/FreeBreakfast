@@ -1,5 +1,6 @@
 //! NEVPT2's z^c term Φ differentiated a batch of aux rows at a time
-//! (#7854, `phi_batched.md`): `phi_batched [--scratch <dir>]`.
+//! (#7854, `phi_batched.md`): `phi_batched [--scratch <dir>]`, or
+//! `phi_batched --round-off` for the two tangents' own round-off alone.
 //!
 //! Runs [`tangent::phi_tangent`] beside `fb_mrpt`'s `qd_phi_tangent` at the
 //! same seeded directions, on skew H₂CO's converged CASSCF at one root and
@@ -101,10 +102,8 @@ fn slot(seed: u64, roots: usize, count: usize) -> Vec<f64> {
 }
 
 /// H₂CO's case over `reference`: its B, roots and weights, and three
-/// directions, (Ḃ, 0), (0, u) and (Ḃ′, u′); `long`, the third the sum of
-/// the first two and u 500 times as long, which separates the two
-/// tangents' round-off ([`Case::additive`]).
-fn molecule(reference: &Reference, weight_slot: bool, long: bool) -> Result<Case> {
+/// directions, (Ḃ, 0), (0, u) and (Ḃ′, u′).
+fn molecule(reference: &Reference, weight_slot: bool) -> Result<Case> {
     let active = reference.active.as_ref().expect("a CASSCF ran");
     let fit = Arc::new(Fit::new(reference));
     let rows = fitted(&fit)?;
@@ -126,24 +125,14 @@ fn molecule(reference: &Reference, weight_slot: bool, long: bool) -> Result<Case
     let (mut b_dot, mut c_dot) = (symmetric(11, m, q), vec![0.0; ny]);
     b_dot.extend(vec![0.0; q * m * m]);
     c_dot.extend(seeded(12, ny));
-    if long {
-        c_dot.iter_mut().for_each(|x| *x *= 500.0);
-        b_dot.extend_from_within(..q * m * m);
-        c_dot.extend_from_within(ny..);
-    } else {
-        b_dot.extend(symmetric(13, m, q));
-        c_dot.extend(seeded(14, ny));
-    }
+    b_dot.extend(symmetric(13, m, q));
+    c_dot.extend(seeded(14, ny));
     // Four batches, the last narrower where n_aux is no multiple.
     let row = 2 * m * (counts.core + counts.act) * size_of::<f64>();
     Ok(Case {
         name: format!(
             "H₂CO, {roots} root(s), m {m}, q {q}{}",
-            match (long, weight_slot) {
-                (true, _) => ", 500 u",
-                (_, true) => ", ẇ",
-                _ => "",
-            }
+            if weight_slot { ", ẇ" } else { "" }
         ),
         counts,
         sets: (
@@ -157,9 +146,24 @@ fn molecule(reference: &Reference, weight_slot: bool, long: bool) -> Result<Case
         b_dot,
         c_dot,
         w_dot: weight_slot.then(|| slot(15, roots, 3)),
-        additive: long,
+        additive: false,
         tiles: vec![row * q.div_ceil(4), TILE_BYTES],
     })
+}
+
+/// [`slice`]'s case along (Ḃ, 0), (0, u) and (Ḃ, u) at fixed weights, u as
+/// drawn, some 500 times the roots' norm: today's one step a direction is
+/// then far under Ḃ's own, and its round-off shows.
+fn long_slice(q: usize) -> Result<Case> {
+    let mut case = slice(q, vec![TILE_BYTES / 16])?;
+    let (bq, u) = (case.b.len(), seeded(24, case.vectors.len()));
+    case.b_dot.extend(vec![0.0; bq]);
+    case.b_dot.extend_from_within(..bq);
+    case.c_dot = [vec![0.0; u.len()], u.clone(), u].concat();
+    case.w_dot = None;
+    case.additive = true;
+    case.name = format!("L-RSB's shape, 2 roots, q {q}, a long u");
+    Ok(case)
 }
 
 /// L-RSB's orbitals and two roots over `q` aux rows, everything seeded, one
@@ -254,10 +258,8 @@ fn run(scratch: Option<PathBuf>) -> Result<bool> {
     for roots in [1, 3] {
         let reference = converge(&Spec::nevpt2(roots), &scratch)?;
         for weight_slot in [false, true] {
-            rows.extend(step::measure(molecule(&reference, weight_slot, false)?)?);
+            rows.extend(step::measure(molecule(&reference, weight_slot)?)?);
         }
-        // A diagnostic of today's round-off, outside the table and the bar.
-        step::measure(molecule(&reference, false, true)?)?;
     }
     // What fits the default cap of a 10 GiB card beside today's scratch.
     for q in [150, 300] {
@@ -272,9 +274,16 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let scratch = match (args.next().as_deref(), args.next()) {
         (None, _) => None,
+        (Some("--round-off"), None) => {
+            if let Err(e) = long_slice(50).and_then(step::measure) {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+            return;
+        }
         (Some("--scratch"), Some(dir)) => Some(PathBuf::from(dir)),
         _ => {
-            eprintln!("usage: phi_batched [--scratch <dir>]");
+            eprintln!("usage: phi_batched [--scratch <dir> | --round-off]");
             std::process::exit(2);
         }
     };
