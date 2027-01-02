@@ -88,8 +88,9 @@ pub(super) fn qd_state<D: DeviceSliceMut<f64>>(
 /// by ṗ; a partner is the Schur lift's alone and takes none. A chunk the
 /// product refuses for a block (`docs/nevpt2_hessian.md`, "PC") is taken
 /// again a direction at a time, then each pair of the coordinates refused
-/// alone with one as the other's partner, every refused block named in
-/// one error. Each of `carve`'s host ends is home again after. Beside the
+/// alone with one as the other's partner, each product over the first
+/// place since none is read after, every refused block named in one
+/// error. Each of `carve`'s host ends is home again after. Beside the
 /// terms, E_corr\[W\] = Σ W_rs H_eff,rs at the point, the degenerate
 /// pairs' canonical energy.
 ///
@@ -161,7 +162,7 @@ fn qd_pc_product<D: DeviceSliceMut<f64>>(
             let mut refused = Vec::new();
             let mut named = Vec::new();
             for i in 0..k {
-                match call(one(i), slot(Some(i)), (none, none, none), (k, 1)) {
+                match call(one(i), slot(Some(i)), (none, none, none), (0, 1)) {
                     Ok(_) => {}
                     Err(e) if e.kind == ErrorKind::Numerical && e.message.contains(BLOCKS) => {
                         refused.push(i);
@@ -172,7 +173,7 @@ fn qd_pc_product<D: DeviceSliceMut<f64>>(
             }
             for (a, &i) in refused.iter().enumerate() {
                 for &j in &refused[a + 1..] {
-                    match call(one(i), slot(Some(i)), one(j), (k, 1)) {
+                    match call(one(i), slot(Some(i)), one(j), (0, 1)) {
                         Ok(_) => {}
                         Err(e) if e.kind == ErrorKind::Numerical && e.message.contains(BLOCKS) => {
                             named.push(((i, j), e.message));

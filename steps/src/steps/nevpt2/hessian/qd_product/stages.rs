@@ -133,6 +133,9 @@ pub(super) fn breaking(reports: &[QdEmptyReport]) -> Vec<(usize, usize)> {
 ///
 /// # Errors
 /// A copy's failure; [`qd_sc_hessian_product`]'s, as they stand.
+///
+/// # Panics
+/// If `carve` holds no partnered pair's sets: a PC layout's.
 pub(super) fn partnered<D: DeviceSliceMut<f64>>(
     held: &mut Held<'_>,
     at: &At<'_>,
@@ -142,12 +145,8 @@ pub(super) fn partnered<D: DeviceSliceMut<f64>>(
     carve: &mut QdCarve<'_>,
     run: Run<'_, '_, '_, D>,
 ) -> Result<QdScHessianProduct> {
-    let QdCarve {
-        products,
-        two,
-        swap,
-        ..
-    } = carve;
+    let QdCarve { products, pair, .. } = carve;
+    let [two, swap] = (pair.as_mut()).expect("SC-QD's layout has a partnered pair's two sets");
     let (stacks, roots) = (at.stacks, at.weights.len());
     let (m2, bq, rd) = (l.m2, l.bq, l.rd);
     {

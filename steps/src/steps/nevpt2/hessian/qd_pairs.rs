@@ -30,14 +30,13 @@ pub(super) const BLOCKS: usize = 5;
 
 /// A QD state's product's tenants carved once from [`PcTenants`] and SC's
 /// partnered pair's two sets, each host end in its home between runs:
-/// every coordinate's products and their pairing, the pair's two sets,
-/// PC's solver flag and its host end, the pairing's read and the
-/// degenerate pairs' readings.
+/// every coordinate's products and their pairing, the pair's two sets
+/// (none under PC), PC's solver flag and its host end, the pairing's read
+/// and the degenerate pairs' readings.
 pub(super) struct QdCarve<'l> {
     pub(super) products: DeviceScratch<'l, f64>,
     pub(super) paired: DeviceScratch<'l, f64>,
-    pub(super) two: DeviceScratch<'l, f64>,
-    pub(super) swap: DeviceScratch<'l, f64>,
+    pub(super) pair: Option<[DeviceScratch<'l, f64>; 2]>,
     pub(super) info: DeviceScratch<'l, i32>,
     pub(super) h_info: Option<PinnedScratch<'l, i32>>,
     pub(super) h_hvp: Option<PinnedScratch<'l, f64>>,
@@ -46,14 +45,12 @@ pub(super) struct QdCarve<'l> {
 
 impl<'l> QdCarve<'l> {
     /// `t` and the pair's `pair` carved from `lease`.
-    pub(super) fn carve(t: PcTenants, pair: [Span<f64>; 2], lease: &'l Lease<'_>) -> Self {
+    pub(super) fn carve(t: PcTenants, pair: Option<[Span<f64>; 2]>, lease: &'l Lease<'_>) -> Self {
         let [products, paired] = t.products.map(|s| lease.device(GPU0, s));
-        let [two, swap] = pair.map(|s| lease.device(GPU0, s));
         Self {
             products,
             paired,
-            two,
-            swap,
+            pair: pair.map(|p| p.map(|s| lease.device(GPU0, s))),
             info: lease.device(GPU0, t.info),
             h_info: Some(lease.pinned(GPU0, t.h_info)),
             h_hvp: Some(lease.pinned(GPU0, t.h_hvp)),

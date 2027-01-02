@@ -15,11 +15,11 @@ use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::derivative::{self, Point};
 use fb_mcscf::fock::Matrices;
 use fb_mcscf::gradient::MoAdjoint;
-use fb_mcscf::{exy, hessian_explicit, sa_terms};
+use fb_mcscf::sa_terms;
 use fb_mrpt::functional::Functional;
 use fb_mrpt::nevpt2::hessian::{RotationTerms, mixing_step, rotation_terms};
 
-use super::tenants::{WEIGHTS, copy_up};
+use super::tenants::{LAbTenants, WEIGHTS, copy_up};
 use crate::bus::Shared;
 use crate::steps::GPU0;
 
@@ -104,13 +104,12 @@ pub(super) fn mix(
 }
 
 /// What L_AB's passes run through: the Z terms' tenants, the walk and the
-/// CI, and the connection's and the explicit pass's spans.
+/// CI, and its own tenants.
 pub(super) struct Passes<'r, 't, 'w, 's> {
     pub(super) terms: &'r mut sa_terms::Tenants<'t>,
     pub(super) walk: &'r mut derivative::Tenants<'w>,
     pub(super) sigma: &'r mut Sigma<'s>,
-    pub(super) connection: exy::Spans,
-    pub(super) explicit: hessian_explicit::Spans,
+    pub(super) tenants: LAbTenants,
 }
 
 /// Where L_AB is taken: the manager and the bases, the point of weight 1,
@@ -168,8 +167,8 @@ pub(super) fn l_ab(
         weights: &WEIGHTS,
     };
     let (mut connection, mut explicit) = (
-        passes.connection.carve(scratch),
-        passes.explicit.carve(scratch),
+        passes.tenants.connection.carve(scratch),
+        passes.tenants.explicit.carve(scratch),
     );
     passes.terms.lxy(
         at.manager,

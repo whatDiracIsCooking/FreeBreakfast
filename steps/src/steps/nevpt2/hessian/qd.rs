@@ -16,19 +16,21 @@ use fb_mcscf::third_derivative::Rotations;
 use fb_mcscf::zeta_terms::xx::{self, Blocks};
 
 use super::e_rho::{self, ERhoTenants};
-use super::tenants::{Tenants, copy_up, down, up};
+use super::tenants::{Own, copy_up, down, up};
 use crate::bus::Shared;
 use crate::steps::GPU0;
 
 /// A QD state's own tenants (`docs/nevpt2_hessian.md`, "The QD
-/// Hessian"): the two directions and two partners of a partnered pair,
-/// ζ's xx share's, and the polarized roots ζ's folded RDMs are taken at.
+/// Hessian"): under SC the two directions and two partners of a
+/// partnered pair, ζ's xx share's, and the polarized roots ζ's folded
+/// RDMs are taken at.
 pub(super) struct QdTenants {
     /// The roots' weights, `[casscf] weights` resolved.
     pub(super) weights: Vec<f64>,
     /// A partnered pair's two directions, then their two partners, ḣ, Ḃ
-    /// and every ċ_r each.
-    pub(super) pair: [Span<f64>; 2],
+    /// and every ċ_r each: SC's, none under PC, whose refused pairs take
+    /// theirs in the stacks.
+    pub(super) pair: Option<[Span<f64>; 2]>,
     /// ζ's xx share's.
     pub(super) zeta: ZetaTenants,
     /// E_ρ's L_Ax and L_xx places'.
@@ -62,6 +64,8 @@ pub(super) struct Shape<'a> {
     pub(super) count: usize,
     /// The coordinates.
     pub(super) k: usize,
+    /// Whether the product takes a partnered pair: SC's.
+    pub(super) partnered: bool,
 }
 
 /// [`QdTenants`] after what `device` and `pinned` already hold, at
@@ -83,6 +87,7 @@ pub(super) fn layout(
         dim,
         count,
         k,
+        partnered,
     } = *shape;
     let (m, a, q, r) = (orbitals.0, orbitals.2, dims.n_aux, weights.len());
     let rd = r * dim;
@@ -91,7 +96,7 @@ pub(super) fn layout(
     Ok(QdTenants {
         e_rho,
         weights,
-        pair: [2 * set, 2 * set].map(|l| device.span(l)),
+        pair: partnered.then(|| [2 * set, 2 * set].map(|l| device.span(l))),
         zeta: ZetaTenants {
             xx: xx::Spans::new((device, pinned), dims, sigma, orbitals, (r, k))?,
             roots: [rd, a * a, a.pow(4), rdm::scratch_len(a, dim)].map(|l| device.span(l)),
@@ -101,16 +106,13 @@ pub(super) fn layout(
     })
 }
 
-/// The roots a body takes, a QD state's own tenants taken out of the
-/// layout.
+/// The roots a body takes.
 pub(super) struct Roots {
     /// `casscf`'s converged weights (the dynamic ones with
     /// `dynamic_weights_beta`); one root of weight 1 at one root.
     pub(super) weights: Vec<f64>,
-    /// A partnered pair's spans, a QD state's.
-    pub(super) pair: Option<[Span<f64>; 2]>,
-    /// ζ's xx share's and E_ρ's places', a QD state's.
-    pub(super) own: Option<(ZetaTenants, ERhoTenants)>,
+    /// Whether they are a QD state's.
+    pub(super) quasi: bool,
     /// The root count.
     pub(super) n: usize,
     /// The rotations the operator makes parameters: every pair's of a QD
@@ -118,24 +120,21 @@ pub(super) struct Roots {
     pub(super) rotations: Rotations,
 }
 
-/// The [`Roots`] of `casscf`, a QD state's own tenants taken from `t`.
-pub(super) fn roots(t: &mut Tenants, casscf: &crate::steps::casscf::CasscfOutput) -> Roots {
-    if let Some(q) = t.qd.take() {
-        Roots {
+/// The [`Roots`] of `casscf` that `own` was laid out for.
+pub(super) fn roots(own: &Own, casscf: &crate::steps::casscf::CasscfOutput) -> Roots {
+    match own {
+        Own::Qd(q) => Roots {
             n: q.weights.len(),
-            own: Some((q.zeta, q.e_rho)),
+            quasi: true,
             weights: casscf.weights().to_vec(),
-            pair: Some(q.pair),
             rotations: Rotations::Every,
-        }
-    } else {
-        Roots {
+        },
+        Own::One(_) => Roots {
             weights: super::tenants::WEIGHTS.to_vec(),
-            pair: None,
-            own: None,
+            quasi: false,
             n: 1,
             rotations: Rotations::Unequal,
-        }
+        },
     }
 }
 
