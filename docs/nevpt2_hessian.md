@@ -1129,7 +1129,7 @@ layout and `Nevpt2HessianResponseOutput::directions`, and
 "Batched only"**: B in the MO basis and Λ are O(N³) and held whole on
 gpu0; the slabs are never held whole.
 
-**One root's PC product holds no Ḃ stack.** A coordinate's Ḃ is n_aux
+**One root's product holds no Ḃ stack.** A coordinate's Ḃ is n_aux
 n_mo², the n_mo²-long ones' n_aux times over, so the step keeps T = τ + κ
 beside ḣ, κ and ċ and forms Ḃ_J = W_J + O(B, T_J) a batch J of directions
 at a time (`steps/src/steps/nevpt2/hessian/batches.rs`). The product
@@ -1140,14 +1140,23 @@ along J leaves Λ̇_J, and its columns of `hvp` are
 ```
 
 the W term read off one walk of the atoms, which accumulates the next
-batch's W on its way; the tangents' own walk leaves the first's. A
-degenerate pair's Λ̇_P is paired the same way: as many pairs as a batch
-has directions ride in the last batch's walk, any past them in walks of
-their own. The batch is the widest whose Ḃ_J, Λ̇_J and product scratch are
+batch's W on its way; the tangents' own walk leaves the first's. The
+last term takes Λ̇_J symmetric in its orbital pair, as either
+contraction's product leaves it. A PC degenerate pair's Λ̇_P is paired
+the same way: as many pairs as a batch has directions ride in the last
+batch's walk, any past them in walks of their own. The batch is the
+widest whose Ḃ_J, Λ̇_J and product scratch are
 within `[eri] mem_per_gpu`, one direction the least: the key unset, the
 limit is never under that least; set under it, the step is refused naming
-it. A narrower batch costs walks, not answers. Every other product (SC's,
-a QD state's, a pair's of a coupling) pairs the whole Ḃ stack.
+it. A narrower batch costs walks, not answers.
+
+SC's partnered pairs follow the last batch, from every batch's reports.
+Element (i, j) reads the product along t_j partnered by t_i against t_i
+alone, and the walk needs the partner's Ḃ, so a pair is two calls of one
+direction and its partner, two sets, over Ḃ_i and Ḃ_j formed anew in the
+slab; the slab and the scratch are never under what such a call takes.
+
+A QD state's product and a coupling pair's pair the whole Ḃ stack.
 
 **Rows on the host.** Under PC, a direction forms nothing row-long
 outside the plan: its fixed walks take their ȳ and hand over their y a

@@ -22,7 +22,6 @@ use super::{LAbTenants, RUN, Tenants, WEIGHTS};
 use crate::bus::Shared;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::hessian::beside_qd;
-use crate::steps::nevpt2::hessian::batches::slab_len;
 use crate::steps::selection::Space;
 
 mod product;
@@ -235,8 +234,8 @@ struct Operator {
 }
 
 /// The operator's tenants after the point's, over its `sigma`, and the
-/// connection's beside its `explicit` where it has one; `batch` the
-/// directions of a batch where the product goes by them.
+/// connection's beside its `explicit` where it has one; `slab` a batch's
+/// doubles where the product goes by them.
 ///
 /// # Errors
 /// [`third_derivative::Spans::new`]'s and [`sa_terms::Spans::new`]'s.
@@ -244,7 +243,7 @@ fn operator(
     c: &Counts<'_>,
     sigma: &SigmaSpans,
     explicit: Option<hessian_explicit::Spans>,
-    batch: Option<usize>,
+    slab: Option<usize>,
     laid: &mut Laid,
 ) -> Result<Operator> {
     let dims = &c.shared.dims;
@@ -280,10 +279,10 @@ fn operator(
     })?;
     let device = &mut laid.device;
     let run = [3 * s * m * m, 3 * s * m * m, 3 * s * q * m * m].map(|l| device.span(l));
-    let whole = if batch.is_some() { 0 } else { q * m * m };
+    let whole = if slab.is_some() { 0 } else { q * m * m };
     let stacks = [m * m, whole, m * m, m * m, rd, count, rd, count].map(|l| device.span(x * l));
     let chunk = [m * m, whole, m * m, if c.quasi { rd } else { 0 }].map(|l| device.span(3 * s * l));
-    let batch = batch.map_or([0, 0], |w| [w * slab_len(c.f, rd), x * m * m]);
+    let batch = slab.map_or([0, 0], |slab| [slab, x * m * m]);
     let batch = batch.map(|l| device.span(l));
     let q_t = device.span(x * x);
     let size = c.size();
@@ -332,7 +331,7 @@ pub(in crate::steps::nevpt2::hessian) fn layout(
     })?;
     let (point, mut laid) = point(&c)?;
     let sizes = sizes(&c, &point.sigma, lwork)?;
-    let op = operator(&c, &point.sigma, point.explicit, sizes.batch(), &mut laid)?;
+    let op = operator(&c, &point.sigma, point.explicit, sizes.slab, &mut laid)?;
     let product = product(&c, &point.sigma, &sizes, op.l_ab, &mut laid)?;
     let host = host_ends(&c, &sizes, product.rotation_host, &mut laid.pinned);
     let t = Tenants {

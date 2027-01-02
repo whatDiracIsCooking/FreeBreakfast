@@ -60,9 +60,9 @@ pub(super) enum Own {
     Qd(QdTenants),
 }
 
-/// PC's product's tenants, empty but the flag's under SC.
+/// The product's tenants, under SC empty but the flag's and the pairing's.
 pub(super) struct PcTenants {
-    /// PC's products of every coordinate, `product_len` each, none where
+    /// The products of every coordinate, `product_len` each, none where
     /// they are a batch's ([`Tenants::batch`]), and their pairing with the
     /// stacks, `k²`, a batch's width of columns past it there.
     pub(super) products: [Span<f64>; 2],
@@ -117,8 +117,8 @@ pub(super) struct Tenants {
     /// [`accumulate`]: fb_mrpt::nevpt2::hessian::accumulate
     pub(super) chunk: [Span<f64>; 4],
     /// Where the product goes by [`batches`](super::batches::batches), a
-    /// batch's Ḃ and products ([`slab_len`](super::batches::slab_len) a
-    /// direction) and every coordinate's T = τ + κ; empty otherwise.
+    /// batch's Ḃ and products ([`slab_room`](super::batches::slab_room))
+    /// and every coordinate's T = τ + κ; empty otherwise.
     pub(super) batch: [Span<f64>; 2],
     /// Q's rows on gpu0, Qᵀ column-major.
     pub(super) q_t: Span<f64>,

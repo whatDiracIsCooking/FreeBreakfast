@@ -6,20 +6,18 @@ use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{Layout, Span};
 use fb_core_gpu::device::syevd_lwork;
-use fb_mrpt::nevpt2::hessian::{
-    degenerate_readings_scratch, degenerate_scratch, rotation_scratch, sc_product_terms_direction,
-    sc_product_terms_scratch,
-};
+use fb_mrpt::nevpt2::hessian::{degenerate_readings_scratch, degenerate_scratch, rotation_scratch};
 use fb_mrpt::nevpt2::hessian_product::{
     pc_hessian_product_scratch, product_len, qd_pc_hessian_product_scratch,
     qd_pc_uniform_hessian_product_scratch, qd_sc_hessian_product_scratch,
+    sc_hessian_product_scratch,
 };
 use fb_mrpt::nevpt2::hessian_tangents::{qd_tangents_scratch, tangents_scratch};
 
 use super::{Counts, Laid};
 use crate::steps::eri::EriStep;
-use crate::steps::nevpt2::hessian::batches::{batched, loop_scratch};
-use crate::steps::nevpt2::hessian::product::{Pc, directions};
+use crate::steps::nevpt2::hessian::batches::{batched, loop_scratch, slab_room};
+use crate::steps::nevpt2::hessian::product::{PARTNERED, Pc, directions};
 use crate::steps::nevpt2::hessian::qd;
 use crate::steps::nevpt2::hessian::tenants::attribution::Composite;
 use crate::steps::nevpt2::hessian::tenants::{BATCH, LAbTenants, Own, PcTenants, RUN};
@@ -48,16 +46,10 @@ pub(super) struct Sizes {
     /// The pairing's host end, `k²`, a QD state's.
     h_hvp: usize,
     degenerate: (usize, usize),
-    /// The loop's own doubles of the scratch where the product goes by
-    /// batches.
-    batched: Option<usize>,
-}
-
-impl Sizes {
-    /// The directions of a batch, where the product goes by batches.
-    pub(super) fn batch(&self) -> Option<usize> {
-        self.batched.map(|_| self.directions)
-    }
+    /// A batch's slab where the product goes by batches.
+    pub(super) slab: Option<usize>,
+    /// The loop's own doubles of the scratch there.
+    batched: usize,
 }
 
 /// The product's scratch at `w` directions.
@@ -65,7 +57,7 @@ impl Sizes {
 /// # Errors
 /// The scratches' size queries'.
 fn product_at(c: &Counts<'_>, sigma: &SigmaSpans, pc: Option<Pc>, w: usize) -> Result<Doubles> {
-    let (f, r, x) = (c.f, c.r, c.x);
+    let (f, r) = (c.f, c.r);
     let (device, host, work) = match pc {
         Some(pc) if pc.uniform => {
             qd_pc_uniform_hessian_product_scratch(f, sigma, r, w, (BATCH, pc.lwork))
@@ -73,13 +65,7 @@ fn product_at(c: &Counts<'_>, sigma: &SigmaSpans, pc: Option<Pc>, w: usize) -> R
         Some(pc) if c.quasi => qd_pc_hessian_product_scratch(f, sigma, r, w, (BATCH, pc.lwork)),
         Some(pc) => pc_hessian_product_scratch(f, sigma, w, (BATCH, pc.lwork)),
         None if c.quasi => qd_sc_hessian_product_scratch(f, sigma, r, w, BATCH),
-        None => {
-            // `sc_product_terms_scratch` holds the more of k and four
-            // directions' sets: charged at the chunk's width instead.
-            let (all, host, work) = sc_product_terms_scratch(f, sigma, x, BATCH)?;
-            let per = sc_product_terms_direction(f, sigma);
-            Ok(((all + w * per).saturating_sub(x.max(4) * per), host, work))
-        }
+        None => sc_hessian_product_scratch(f, sigma, w.max(PARTNERED), BATCH),
     }?;
     Ok(Doubles { device, host, work })
 }
@@ -139,7 +125,8 @@ pub(super) fn sizes(
         // Every direction's product and a partnered pair's two, and the
         // pairing.
         None if quasi => ([(x + 2) * product_len(f, rd), x * x], (0, 0)),
-        None => ([0, 0], (0, 0)),
+        // A batch's products are its slab's, a partnered pair's too.
+        None => ([0, x * x], (0, 0)),
     };
     Ok(Sizes {
         tangents,
@@ -150,7 +137,12 @@ pub(super) fn sizes(
         h_hvp: if quasi { pc_len[1] } else { 0 },
         pc_len,
         degenerate,
-        batched: batched(pc, quasi).then(|| loop_scratch(f, directions)),
+        slab: batched(quasi).then(|| slab_room(f, rd, directions, pc.is_none())),
+        batched: if batched(quasi) {
+            loop_scratch(f, directions)
+        } else {
+            0
+        },
     })
 }
 
@@ -214,7 +206,7 @@ pub(super) fn product(
             qd::layout(d, p, &shape, c.weights.clone())
         })?),
     };
-    let work = [tangents, product.device, rotation, batched.unwrap_or(0)];
+    let work = [tangents, product.device, rotation, batched];
     let work = laid.device.span(work.into_iter().max().unwrap_or(0));
     let m1 = laid.device.span(3 * q * q);
     Ok(Product {

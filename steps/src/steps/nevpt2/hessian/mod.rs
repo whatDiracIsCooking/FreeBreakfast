@@ -85,6 +85,7 @@ mod qd_product;
 mod refusals;
 mod request;
 mod rho_zeta;
+mod sc_batches;
 mod tenants;
 mod terms;
 mod z_terms;

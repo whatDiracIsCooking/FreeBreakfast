@@ -21,9 +21,9 @@
 //!   (`docs/nevpt2.md`, "SC and PC"; the golden's 6 and 2 are PySCF's guard's),
 //!   Sr's and Si's rows the RDMs annihilate along every direction, and
 //!   Sijrs has no finish.
-//! - **The refused pairs**: `hessian::sc_product_terms` over the twelve
-//!   stacks, every breaking pair taken again as each other's partners, is
-//!   refused in one `Numerical` error
+//! - **The refused pairs**: every breaking pair taken again as each
+//!   other's partners by `hessian::PartneredPairs`, a direction and its
+//!   partner a call, is refused in one `Numerical` error
 //!   (`cpp-final:src/hessian/README.md`'s
 //!   `RefusesTheSymmetricFixturesKinkBlock`): the pairs it names (a) hold
 //!   each of the golden's `sc.failing_pairs`, (7, 8), (8, 10) and (8, 11),
@@ -35,6 +35,9 @@
 //!   overlap: no threshold gives the golden's three alone. Sir's perturber
 //!   2's ρ_τ and weighted defect in each pair against the C++ table within
 //!   2%.
+//! - **A pair the walk takes**: `RAY`'s t as its own partner, both of whose
+//!   elements are then ⟨t, product(t)⟩ of the run over the twelve, the mean
+//!   η its own, within 1e-10 of it and with a defect of round-off.
 //! - **The ray's limit** along coordinate `RAY` (H1 y, A″, in every
 //!   failing pair): ½ ⟨t, product(t)⟩ against half the committed
 //!   seven-point second difference of E_corr at (h + s ḣ, B + s Ḃ, ĉ), ĉ =
@@ -71,7 +74,7 @@ use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View,
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_mrpt::class::Class;
 use fb_mrpt::nevpt2::adjoint::sc_energy;
-use fb_mrpt::nevpt2::hessian::{breaking_pairs, sc_product_terms, sc_product_terms_scratch};
+use fb_mrpt::nevpt2::hessian::{self, PartneredPairs, ScPoint, ScRun, breaking_pairs};
 use fb_mrpt::nevpt2::hessian_product::{
     product_len, sc_hessian_product, sc_hessian_product_scratch,
 };
@@ -97,6 +100,8 @@ const RAY: usize = 8;
 const SECOND: f64 = 1e-7;
 /// The guard, absolute.
 const GUARD: f64 = 1e-7;
+/// A pair of one coordinate with itself against its own product, relative.
+const SELF: f64 = 1e-10;
 /// The classes whose empty perturbers the A″ coordinates populate, as
 /// many as the golden counts. The rest populate none: Sij and Srs are
 /// one-function classes at CAS(2,2), kept with no guard
@@ -137,8 +142,10 @@ struct Got {
     reports: Vec<EmptyReport>,
     /// ½ ⟨t_RAY, product(t_RAY)⟩.
     half: f64,
-    /// `sc_product_terms`' outcome: the pairs it took, or its error.
-    terms: Option<std::result::Result<Vec<(usize, usize)>, String>>,
+    /// `RAY`'s two elements as its own partner, and the defect.
+    own: Option<([f64; 2], f64)>,
+    /// The breaking pairs' defect, or the error naming the refused ones.
+    terms: Option<std::result::Result<f64, String>>,
     /// Under the generator, half the second difference at `TAKEN.h` and
     /// at half of it.
     difference: Vec<f64>,
@@ -218,15 +225,14 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
             .gauged(GAUGE);
         let physical = Physical::new(s, budget, (&mut device, &mut pinned))?;
         let spans = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
-        let terms = sc_product_terms_scratch(&f, &spans, k, BATCH)?;
         let product = sc_hessian_product_scratch(&f, &spans, k, BATCH)?;
         let energy = f.sc_energy_scratch(dim, BATCH)?;
-        let walk = device.span(terms.0.max(product.0).max(energy.0));
+        let walk = device.span(product.0.max(energy.0));
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
         common::lock_eri_and_every_gpu(budget);
         let len = product_len(&f, dim);
-        let host = [terms.1, product.1, energy.1, k * len, q * m * m, k * dim]
+        let host = [product.1, energy.1, k * len, q * m * m, k * dim]
             .into_iter()
             .fold(0, usize::max);
         Ok(ProbeOutput {
@@ -239,7 +245,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                 product: budget.device(0, k * len),
                 arrays: budget.device(0, f.arrays_len()),
                 displaced: [m * m, q * m * m, dim].map(|len| budget.device(0, len)),
-                work: vec![0.0; terms.2.max(product.2)],
+                work: vec![0.0; product.2],
                 host: Some(budget.pinned(0, host)),
             },
             got: Got::default(),
@@ -321,24 +327,44 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
             got.half = 0.5 * quad;
 
             // The breaking pairs as each other's partners.
-            got.terms = Some(
-                match sc_product_terms(
-                    held.gpu(0),
-                    &f,
-                    (p.h_mo, p.b_mo),
-                    (&mut *p.spare, p.sets),
-                    (part(&p.roots, 0, dim), part(&bufs.z, 0, m2), BATCH),
-                    stacks(),
-                    (&mut bufs.host, &mut bufs.work),
-                    &mut walk,
-                ) {
-                    Ok(terms) => Ok(terms.pairs),
-                    Err(e) if e.kind == fb_core::error_handling::ErrorKind::Numerical => {
-                        Err(e.to_string())
-                    }
-                    Err(e) => return Err(e),
-                },
-            );
+            let point = ScPoint {
+                f: &f,
+                h_mo: p.h_mo,
+                b_mo: p.b_mo,
+                vector: part(&p.roots, 0, dim),
+                strings: p.sets,
+                z: part(&bufs.z, 0, m2),
+                batch: BATCH,
+            };
+            let (h_dot, b_dot, c_dot) = stacks();
+            let tangent = |c: usize| hessian::Tangent {
+                h_dot: part(&h_dot, c * m2, m2),
+                b_dot: part(&b_dot, c * qm2, qm2),
+                c_dot: part(&c_dot, c * dim, dim),
+            };
+            let mut through = ScRun {
+                sigma: &mut *p.spare,
+                host: &mut bufs.host,
+                work: &mut bufs.work,
+                product: &mut bufs.product,
+                scratch: &mut walk,
+            };
+            let mut own = PartneredPairs::default();
+            let twice = [tangent(RAY), tangent(RAY)];
+            let elements = own.take(held.gpu(0), &point, [RAY, RAY], twice, &mut through)?;
+            got.own = Some((elements.expect("a pair of one t is taken"), own.defect()?));
+            let mut pairs = PartneredPairs::default();
+            for (i, j) in breaking_pairs(&got.reports) {
+                let two = [tangent(i), tangent(j)];
+                let _ = pairs.take(held.gpu(0), &point, [i, j], two, &mut through)?;
+            }
+            got.terms = Some(match pairs.defect() {
+                Ok(defect) => Ok(defect),
+                Err(e) if e.kind == fb_core::error_handling::ErrorKind::Numerical => {
+                    Err(e.to_string())
+                }
+                Err(e) => return Err(e),
+            });
             if !s.extra.write {
                 return Ok(());
             }
@@ -452,7 +478,7 @@ fn guard_value(got: &Got, k: usize) -> Vec<f64> {
     v
 }
 
-/// The pairs `(i, j)` a `sc_product_terms` refusal names, in its order,
+/// The pairs `(i, j)` a `PartneredPairs` refusal names, in its order,
 /// each with its part of the message.
 fn named_pairs(message: &str) -> Vec<((usize, usize), &str)> {
     message
@@ -575,6 +601,17 @@ fn the_a2_coordinates_populate_the_goldens_empty_perturbers() {
         "the ray's limit along {} is {off:e} off the second difference",
         golden.labels[RAY]
     );
+    // `RAY` as its own partner.
+    let (own, defect) = got.own.as_ref().expect("the pair ran");
+    println!("as its own partner: {own:?}, defect {defect:.1e}");
+    for element in own {
+        assert!(
+            (element - 2.0 * got.half).abs() <= SELF * (2.0 * got.half).abs(),
+            "{element:e} as its own partner, {:e} alone",
+            2.0 * got.half
+        );
+    }
+    assert!(*defect <= SELF, "its defect is {defect:e}");
     // The refused pairs.
     let message = got
         .terms
