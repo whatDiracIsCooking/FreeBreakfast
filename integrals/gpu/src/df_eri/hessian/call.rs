@@ -220,8 +220,8 @@ impl EriManager {
                 let [a, b] = &pairs[0];
                 pairs.len() == 1
                     && std::ptr::eq(a.slab, b.slab)
-                    && a.left.as_ptr() == b.left.as_ptr()
-                    && a.right.as_ptr() == b.right.as_ptr()
+                    && a.left.as_ptr().addr() == b.left.as_ptr().addr()
+                    && a.right.as_ptr().addr() == b.right.as_ptr().addr()
                     && a.left.len() == a.right.len()
                     && loc.rotation.len() * dims.n_ao * dims.n_ao == a.left.len() * a.left.len()
             }) && loc.threshold >= 0.0

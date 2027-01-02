@@ -99,7 +99,7 @@ pub fn inverse_sqrt(gpu: &GpuResources, data: &mut impl DeviceSliceMut<f64>, flo
     let _current = ScopedDevice::new(gpu.physical());
     #[expect(clippy::cast_possible_truncation, reason = "inverse_sqrt's contract")]
     let count = data.len() as u32;
-    let data = write_address(data);
+    let data = write_address(data, gpu.stream());
     // SAFETY: `data` is `count` doubles of device memory with no other
     // user until the work enqueued here finishes (DeviceSliceMut's
     // promise), on the guard's live stream; the floor's scale is null,
@@ -144,13 +144,20 @@ pub fn cast<S: Cast<D>, D>(
     let _current = ScopedDevice::new(gpu.physical());
     #[expect(clippy::cast_possible_truncation, reason = "cast's contract")]
     let count = src.len() as u32;
-    let dst = write_address(dst);
+    let dst = write_address(dst, gpu.stream());
     // SAFETY: `src` and `dst` are `count` elements of device memory
     // each, by the contracts, `dst` with no other user, so apart from
     // `src`, until the work enqueued here finishes (DeviceSliceMut's
     // promise), on the guard's live stream; the wrapper is the one
     // `S::LAUNCH` names for these two element types.
-    let launch = || unsafe { S::LAUNCH(gpu.stream().raw(), count, src.as_ptr(), dst) };
+    let launch = || unsafe {
+        S::LAUNCH(
+            gpu.stream().raw(),
+            count,
+            src.as_ptr().on(gpu.stream()),
+            dst,
+        )
+    };
     launch_status(S::NAME, launch)
 }
 
@@ -260,13 +267,22 @@ fn launch_axpby<X: Axpby>(
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let count = x.len() as u64;
-    let y = write_address(y);
+    let y = write_address(y, gpu.stream());
     // SAFETY: `x` and `y` are `count` elements of device memory each, by
     // the callers' contracts, `y` with no other user, so apart from `x`,
     // until the work enqueued here finishes (DeviceSliceMut's promise), on
     // the guard's live stream; the wrapper is the one `X::LAUNCH` names for
     // `x`'s element type.
-    let launch = || unsafe { X::LAUNCH(gpu.stream().raw(), count, alpha, x.as_ptr(), beta, y) };
+    let launch = || unsafe {
+        X::LAUNCH(
+            gpu.stream().raw(),
+            count,
+            alpha,
+            x.as_ptr().on(gpu.stream()),
+            beta,
+            y,
+        )
+    };
     launch_status(X::NAME, launch)
 }
 
@@ -324,7 +340,7 @@ fn launch_column_dots(
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let m = into.len() as u64;
-    let into = write_address(into);
+    let into = write_address(into, gpu.stream());
     // SAFETY: `x` and `y` are `n m` doubles of device memory each and
     // `into` `m`, by the callers' contracts, `into` with no other user, so
     // apart from both, until the work enqueued here finishes
@@ -334,8 +350,8 @@ fn launch_column_dots(
             gpu.stream().raw(),
             n as u64,
             m,
-            x.as_ptr(),
-            y.as_ptr(),
+            x.as_ptr().on(gpu.stream()),
+            y.as_ptr().on(gpu.stream()),
             into,
         )
     };
@@ -354,7 +370,7 @@ fn launch_column_dots(
 #[track_caller]
 pub fn identity(gpu: &GpuResources, n: usize, into: &mut impl DeviceSliceMut<f64>) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let into = write_address(into);
+    let into = write_address(into, gpu.stream());
     #[expect(
         clippy::cast_possible_wrap,
         reason = "identity's contract: n² is into's length"
@@ -395,7 +411,7 @@ pub fn mirror_triangle(
 ) -> Status {
     let from_lower = fill == wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER;
     let _current = ScopedDevice::new(gpu.physical());
-    let a = write_address(a);
+    let a = write_address(a, gpu.stream());
     // SAFETY: the guard's stream is live; `a` holds the n × n block at
     // lda, by the contracts, with no other user until the enqueued work
     // finishes (DeviceSliceMut's promise).
@@ -453,14 +469,26 @@ pub fn jacobi(
         return Ok(());
     }
     let _current = ScopedDevice::new(gpu.physical());
-    let (values, vectors) = (write_address(values), write_address(vectors));
+    let (values, vectors) = (
+        write_address(values, gpu.stream()),
+        write_address(vectors, gpu.stream()),
+    );
     // SAFETY: `a` holds the n × n matrix at lda, `values` n doubles and
     // `vectors` the n × n matrix at ldv, n within the kernel's order (the
     // contracts); `values` and `vectors` have no other user until the work
     // enqueued here finishes (DeviceSliceMut's promise), so the three are
     // apart, on the guard's live stream.
-    let launch =
-        || unsafe { fb_jacobi(gpu.stream().raw(), n, a.as_ptr(), lda, values, vectors, ldv) };
+    let launch = || unsafe {
+        fb_jacobi(
+            gpu.stream().raw(),
+            n,
+            a.as_ptr().on(gpu.stream()),
+            lda,
+            values,
+            vectors,
+            ldv,
+        )
+    };
     launch_status("fb_jacobi", launch)
 }
 
@@ -542,8 +570,14 @@ pub fn hessenberg_qr(
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let bytes = size_of::<f64>() * workspace.len();
-    let (values, vectors) = (write_address(values), write_address(vectors));
-    let (unconverged, workspace) = (write_address(unconverged), write_address(workspace));
+    let (values, vectors) = (
+        write_address(values, gpu.stream()),
+        write_address(vectors, gpu.stream()),
+    );
+    let (unconverged, workspace) = (
+        write_address(unconverged, gpu.stream()),
+        write_address(workspace, gpu.stream()),
+    );
     // SAFETY: `a` holds the m × m matrix at lda, `values` 2k doubles,
     // `vectors` the m × k block at ldv, `unconverged` one int and
     // `workspace` `bytes`, at least the query's, m within the kernel's
@@ -554,7 +588,7 @@ pub fn hessenberg_qr(
         fb_hessenberg_qr(
             gpu.stream().raw(),
             m,
-            a.as_ptr(),
+            a.as_ptr().on(gpu.stream()),
             lda,
             k,
             values,
@@ -604,7 +638,7 @@ pub fn orient_columns(
     lda: i32,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let a = write_address(a);
+    let a = write_address(a, gpu.stream());
     // SAFETY: the guard's stream is live; `a` holds the m × n block at
     // lda, by the contracts, with no other user until the enqueued work
     // finishes (DeviceSliceMut's promise).
@@ -728,7 +762,7 @@ pub fn trsm(
     );
     let ncols = if left { n } else { m };
     let blocks = order.div_ceil(block);
-    let (pa, pb) = (a.as_ptr(), write_address(b));
+    let (pa, pb) = (a.as_ptr().on(gpu.stream()), write_address(b, gpu.stream()));
     for step in 0..blocks {
         let k0 = block * if lower { step } else { blocks - 1 - step };
         let jb = block.min(order - k0);
@@ -878,9 +912,9 @@ pub fn cholesky(
             let mut diagonal = part_mut(a, j * (n + 1), span(jb, jb));
             let _current = ScopedDevice::new(gpu.physical());
             let (d, t, f) = (
-                write_address(&mut diagonal),
-                write_address(tile),
-                write_address(flag),
+                write_address(&mut diagonal, gpu.stream()),
+                write_address(tile, gpu.stream()),
+                write_address(flag, gpu.stream()),
             );
             // SAFETY: `diagonal` is the jb × jb tile at (j, j) at lda n,
             // `tile` a whole tile and `flag` one int (the cut and the

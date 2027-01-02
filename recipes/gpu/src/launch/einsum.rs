@@ -44,7 +44,7 @@ pub fn permute(
         return Ok(());
     }
     let _current = ScopedDevice::new(gpu.physical());
-    let target = write_address(target);
+    let target = write_address(target, gpu.stream());
     const RANK: usize = FB_RECIPES_PERMUTE_MAX_RANK as usize;
     let (mut dims, mut in_strides, mut out_strides) = ([0i64; RANK], [0i64; RANK], [0i64; RANK]);
     #[expect(
@@ -76,7 +76,7 @@ pub fn permute(
             in_strides.as_ptr(),
             out_strides.as_ptr(),
             alpha,
-            data.as_ptr().wrapping_add(from.offset()),
+            data.as_ptr().on(gpu.stream()).wrapping_add(from.offset()),
             beta,
             target.wrapping_add(to.offset()),
         )

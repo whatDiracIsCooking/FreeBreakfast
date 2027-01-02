@@ -65,8 +65,8 @@ impl<T> Drop for DeviceBuf<T> {
 // SAFETY: `len` elements of device memory, live until the drop, which each
 // test reaches only after syncing the streams that used it.
 unsafe impl<T> DeviceSlice<T> for DeviceBuf<T> {
-    fn as_ptr(&self) -> *const T {
-        self.ptr.cast_const()
+    fn as_ptr(&self) -> DevicePtr<T> {
+        DevicePtr::new(self.ptr, self)
     }
     fn len(&self) -> usize {
         self.len
@@ -79,8 +79,8 @@ unsafe impl<T> DeviceSlice<T> for DeviceBuf<T> {
 // SAFETY: as above; a test hands it to one call at a time.
 #[contract_trait]
 unsafe impl<T> DeviceSliceMut<T> for DeviceBuf<T> {
-    fn as_mut_ptr(&mut self) -> *mut T {
-        self.ptr
+    fn as_mut_ptr(&mut self) -> DevicePtr<T> {
+        DevicePtr::new(self.ptr, self)
     }
 }
 
@@ -706,8 +706,8 @@ struct Fake(Vec<f64>);
 
 // SAFETY: never handed to a call that dereferences it.
 unsafe impl DeviceSlice<f64> for Fake {
-    fn as_ptr(&self) -> *const f64 {
-        self.0.as_ptr()
+    fn as_ptr(&self) -> DevicePtr<f64> {
+        DevicePtr::new(self.0.as_ptr(), self)
     }
     fn len(&self) -> usize {
         self.0.len()
@@ -720,8 +720,8 @@ unsafe impl DeviceSlice<f64> for Fake {
 // SAFETY: as above.
 #[contract_trait]
 unsafe impl DeviceSliceMut<f64> for Fake {
-    fn as_mut_ptr(&mut self) -> *mut f64 {
-        self.0.as_mut_ptr()
+    fn as_mut_ptr(&mut self) -> DevicePtr<f64> {
+        DevicePtr::new(self.0.as_mut_ptr(), self)
     }
 }
 
@@ -730,8 +730,8 @@ unsafe impl DeviceSliceMut<f64> for Fake {
 #[test]
 fn the_cuts_land_where_they_say() {
     let mut slice = Fake(vec![0.0; 10]);
-    let base = slice.as_ptr() as usize;
-    let at = |p: *const f64| (p as usize - base) / 8;
+    let base = slice.as_ptr().addr();
+    let at = |p: DevicePtr<f64>| (p.addr() - base) / 8;
     let p = part(&slice, 3, 7);
     assert_eq!((at(p.as_ptr()), p.len()), (3, 7));
     let q = part_mut(&mut slice, 10, 0);
@@ -824,8 +824,8 @@ struct SkewedDevice(Vec<f64>);
 // SAFETY: never handed to a call that dereferences it; only its addresses
 // are compared.
 unsafe impl DeviceSlice<f64> for SkewedDevice {
-    fn as_ptr(&self) -> *const f64 {
-        self.0.as_ptr()
+    fn as_ptr(&self) -> DevicePtr<f64> {
+        DevicePtr::new(self.0.as_ptr(), self)
     }
     fn len(&self) -> usize {
         self.0.len()
@@ -838,8 +838,8 @@ unsafe impl DeviceSlice<f64> for SkewedDevice {
 // SAFETY: as above.
 #[contract_trait]
 unsafe impl DeviceSliceMut<f64> for SkewedDevice {
-    fn as_mut_ptr(&mut self) -> *mut f64 {
-        self.0.as_mut_ptr().wrapping_add(1)
+    fn as_mut_ptr(&mut self) -> DevicePtr<f64> {
+        DevicePtr::new(self.0.as_mut_ptr().wrapping_add(1), self)
     }
 }
 
@@ -852,7 +852,7 @@ unsafe impl DeviceSliceMut<f64> for SkewedDevice {
     expected = "Post-condition of as_mut_ptr violated: the write address is the read address"
 )]
 fn a_device_slice_writing_elsewhere_trips_the_traits_contract() {
-    let _ = write_address(&mut SkewedDevice(vec![0.0; 2]));
+    let _ = SkewedDevice(vec![0.0; 2]).as_mut_ptr();
 }
 
 /// Each cut's panic is located at the caller's line, `#[track_caller]`

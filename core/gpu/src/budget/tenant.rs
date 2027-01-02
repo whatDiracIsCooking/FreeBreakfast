@@ -32,7 +32,7 @@ use crate::budget::carve_set::CarveSet;
 use crate::budget::lease::Span;
 use crate::budget::ledger::locked;
 use crate::budget::raw::RawBuf;
-use crate::device::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut};
+use crate::device::{DevicePtr, DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut};
 
 /// One allocation of an `Output`'s buffer and the byte ranges carved from
 /// it, held by an `Arc` in the buffer and in each of its tenants.
@@ -226,8 +226,8 @@ unsafe impl<U: Plain> HostSliceMut<U> for PinnedTenant<U> {
 // whole buffer, which refuses to be reached while a tenant is recorded;
 // only `as_mut_ptr`, through `&mut self`, writes it.
 unsafe impl<U> DeviceSlice<U> for DeviceTenant<U> {
-    fn as_ptr(&self) -> *const U {
-        self.0.ptr
+    fn as_ptr(&self) -> DevicePtr<U> {
+        DevicePtr::new(self.0.ptr, self)
     }
     fn len(&self) -> usize {
         self.0.len
@@ -240,7 +240,7 @@ unsafe impl<U> DeviceSlice<U> for DeviceTenant<U> {
 // SAFETY: as above, and `&mut self` is the one user.
 #[contract_trait]
 unsafe impl<U> DeviceSliceMut<U> for DeviceTenant<U> {
-    fn as_mut_ptr(&mut self) -> *mut U {
-        self.0.ptr
+    fn as_mut_ptr(&mut self) -> DevicePtr<U> {
+        DevicePtr::new(self.0.ptr, self)
     }
 }

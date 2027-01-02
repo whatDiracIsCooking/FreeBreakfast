@@ -193,7 +193,7 @@ fn reduce_on(
     // Fits: a rank is under the clique's size, which `join_clique` held
     // to an i32.
     let root_i32 = i32::try_from(root).unwrap_or(i32::MAX);
-    let (count, recv) = (recv.len(), write_address(recv));
+    let (count, recv) = (recv.len(), write_address(recv, ranks[root].1));
     in_group(ranks, |r, rank, stream| {
         // Only the root is handed the receive buffer.
         let recv = if r == root {
@@ -209,7 +209,7 @@ fn reduce_on(
         // the stream are live, on one device.
         let call = || unsafe {
             wwr_sys::wwr_ccl_reduce(
-                sends[r].as_ptr().cast(),
+                sends[r].as_ptr().on(stream).cast(),
                 recv.cast(),
                 count,
                 wwr_ccl_data_type::WWR_CCL_FLOAT64,

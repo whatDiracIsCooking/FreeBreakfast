@@ -237,7 +237,7 @@ impl<H> Pending<'_, H> {
         // the work enqueued here finishes (`DeviceSliceMut`'s).
         unsafe {
             side.stream().copy(
-                write_address(dst).cast(),
+                write_address(dst, side.stream()).cast(),
                 self.host.as_ptr().cast(),
                 bytes,
                 wwr_memcpy_kind::WWR_MEMCPY_HOST_TO_DEVICE,
@@ -435,7 +435,7 @@ impl Stream {
             return Ok(());
         }
         // Taken here, not in the closure, which is not `#[track_caller]`.
-        let ptr = write_address(dst).cast();
+        let ptr = write_address(dst, self).cast();
         let _current = ScopedDevice::new(self.physical);
         // No overflow: the slice promises `len()` elements of memory.
         let bytes = dst.len() * size_of::<T>();
@@ -476,7 +476,7 @@ impl Stream {
         // work enqueued here finishes (`DeviceSliceMut`'s).
         unsafe {
             self.copy(
-                write_address(dst).cast(),
+                write_address(dst, self).cast(),
                 src.as_ptr().cast(),
                 bytes,
                 wwr_memcpy_kind::WWR_MEMCPY_HOST_TO_DEVICE,
@@ -515,7 +515,7 @@ impl Stream {
         unsafe {
             self.copy(
                 dst.as_mut_ptr().cast(),
-                src.as_ptr().cast(),
+                src.as_ptr().on(self).cast(),
                 bytes,
                 wwr_memcpy_kind::WWR_MEMCPY_DEVICE_TO_HOST,
             )
@@ -565,8 +565,8 @@ impl Stream {
         // both until the work enqueued here finishes (the traits' promises).
         unsafe {
             self.copy(
-                write_address(dst).cast(),
-                src.as_ptr().cast(),
+                write_address(dst, self).cast(),
+                src.as_ptr().on(self).cast(),
                 bytes,
                 wwr_memcpy_kind::WWR_MEMCPY_DEVICE_TO_DEVICE,
             )
@@ -631,8 +631,8 @@ impl Stream {
             return Ok(());
         }
         // Taken here, not in the closure, which is not `#[track_caller]`.
-        let to = write_address(dst).cast();
-        let from = src.as_ptr().cast();
+        let to = write_address(dst, self).cast();
+        let from = src.as_ptr().on(self).cast();
         let _current = ScopedDevice::new(self.physical);
         // No overflow: each is an `i32` times an element's size, and the
         // width's bytes are within the slices' memory.
@@ -708,7 +708,7 @@ impl Stream {
     ) -> Result<Pending<'_, H>> {
         if rows > 0 && cols > 0 {
             // Taken here, not in the closure, which is not `#[track_caller]`.
-            let to = write_address(dst).cast();
+            let to = write_address(dst, self).cast();
             let _current = ScopedDevice::new(self.physical);
             // No overflow: each is an `i32` times an element's size, and the
             // width's bytes are within the slices' memory.

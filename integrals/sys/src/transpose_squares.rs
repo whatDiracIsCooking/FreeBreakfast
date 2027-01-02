@@ -51,7 +51,7 @@ pub fn transpose_squares(
             n_mat as i32,
             n as i32,
             nb as i32,
-            write_address(x),
+            write_address(x, stream),
         )
     };
     launch_status("fb_transpose_squares", launch)

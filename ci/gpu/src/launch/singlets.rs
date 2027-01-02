@@ -41,7 +41,7 @@ pub(crate) fn put_back(
     x: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let x = write_address(x);
+    let x = write_address(x, gpu.stream());
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
@@ -64,13 +64,13 @@ pub(crate) fn put_back(
         fb_ci_put_back(
             gpu.stream().raw(),
             rows,
-            of.rows.as_ptr(),
+            of.rows.as_ptr().on(gpu.stream()),
             pivots,
-            of.pivots.as_ptr(),
+            of.pivots.as_ptr().on(gpu.stream()),
             patterns,
-            of.patterns.as_ptr(),
+            of.patterns.as_ptr().on(gpu.stream()),
             entries,
-            of.entries.as_ptr(),
+            of.entries.as_ptr().on(gpu.stream()),
             k,
             x,
         )

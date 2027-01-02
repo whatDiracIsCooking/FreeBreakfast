@@ -74,7 +74,10 @@ pub fn finish(
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let partials_bytes = partials.len() * size_of::<f64>();
-    let (partials, out) = (write_address(partials), write_address(out));
+    let (partials, out) = (
+        write_address(partials, gpu.stream()),
+        write_address(out, gpu.stream()),
+    );
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
@@ -102,10 +105,10 @@ pub fn finish(
             nc,
             m,
             b0,
-            y.as_ptr(),
-            lambda.as_ptr(),
-            ev.as_ptr(),
-            ec.as_ptr(),
+            y.as_ptr().on(gpu.stream()),
+            lambda.as_ptr().on(gpu.stream()),
+            ev.as_ptr().on(gpu.stream()),
+            ec.as_ptr().on(gpu.stream()),
             dead.is_some(),
             dead.unwrap_or(0.0),
             partials,
@@ -165,9 +168,18 @@ pub fn terms(
     sums: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let (a_terms, y_terms) = (write_address(a_terms), write_address(y_terms));
-    let (w, delta) = (write_address(w), write_address(delta));
-    let (dots, sums) = (write_address(dots), write_address(sums));
+    let (a_terms, y_terms) = (
+        write_address(a_terms, gpu.stream()),
+        write_address(y_terms, gpu.stream()),
+    );
+    let (w, delta) = (
+        write_address(w, gpu.stream()),
+        write_address(delta, gpu.stream()),
+    );
+    let (dots, sums) = (
+        write_address(dots, gpu.stream()),
+        write_address(sums, gpu.stream()),
+    );
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
@@ -198,11 +210,11 @@ pub fn terms(
             m,
             b0,
             nbra,
-            y.as_ptr(),
-            ys.as_ptr(),
-            lambda.as_ptr(),
-            ev.as_ptr(),
-            ec.as_ptr(),
+            y.as_ptr().on(gpu.stream()),
+            ys.as_ptr().on(gpu.stream()),
+            lambda.as_ptr().on(gpu.stream()),
+            ev.as_ptr().on(gpu.stream()),
+            ec.as_ptr().on(gpu.stream()),
             a_terms,
             y_terms,
             w,

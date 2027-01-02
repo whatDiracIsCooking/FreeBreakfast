@@ -19,6 +19,7 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
+    WriteScratch,
 };
 use fb_core_gpu::turn_read;
 use fb_hessian_levers::{Eri, EriBus, EriStep, Fit};
@@ -877,7 +878,7 @@ impl Step<Parts> for DirectionsStep {
         _: &View<'_, Parts, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

@@ -76,8 +76,8 @@ pub(super) fn cross_terms(
         std::array::from_fn(|s| pairs_of[(s / 2).min(n_pairs - 1)][s % 2]);
     let one_side = n_pairs == 1
         && std::ptr::eq(a.slab, b.slab)
-        && a.left.as_ptr() == b.left.as_ptr()
-        && a.right.as_ptr() == b.right.as_ptr();
+        && a.left.as_ptr().addr() == b.left.as_ptr().addr()
+        && a.right.as_ptr().addr() == b.right.as_ptr().addr();
     let n_sides = if one_side { 1 } else { 2 * n_pairs };
     let (o, k) = (a.left.len() / n, a.right.len() / n);
     let kept = kept_pairs(d, basis, &ons[GPU0].bra);

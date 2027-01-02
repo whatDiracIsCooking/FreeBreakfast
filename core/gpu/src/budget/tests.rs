@@ -578,9 +578,10 @@ fn a_device_buffer_with_a_live_tenant_is_not_reached_whole() {
 }
 
 /// `DeviceSliceMut::as_mut_ptr` is reached through its contract's wrapper,
-/// which is not `#[track_caller]`; `write_address` meets the refusal in
-/// `as_ptr` first, so it is located at the caller's line, and the
-/// wrapper's own refusal is never the one raised.
+/// which is not `#[track_caller]`; `write_address` and a writable part,
+/// which needs no stream, meet the refusal in `as_ptr` first, so it is
+/// located at the caller's line, and the wrapper's own refusal is never the
+/// one raised.
 #[test]
 fn a_device_buffer_with_a_live_tenant_is_refused_at_the_writers_line() {
     let ledger = ledger(ROOMY, ROOMY);
@@ -588,7 +589,7 @@ fn a_device_buffer_with_a_live_tenant_is_refused_at_the_writers_line() {
     let _tenant = device.tenant(&Layout::new().span::<f64>(1));
     let line = line!() + 2;
     let (message, at) = panic_at(|| {
-        let _ = crate::device::write_address(&mut device);
+        let _ = crate::device::part_mut(&mut device, 0, 1);
     });
     assert_eq!(at, line, "the panic is at the caller's line: {message}");
     assert!(

@@ -100,9 +100,9 @@ pub(crate) fn gather_pairs(
         count: row_count,
     } = *span;
     let _current = ScopedDevice::new(gpu.physical());
-    let d = write_address(d);
+    let d = write_address(d, gpu.stream());
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
-    let tables = space.and_then(|(rows, read)| alpha.space(beta, rows, read));
+    let tables = space.and_then(|(rows, read)| alpha.space(gpu.stream(), beta, rows, read));
     let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
     #[expect(
         clippy::cast_possible_truncation,
@@ -126,14 +126,14 @@ pub(crate) fn gather_pairs(
             n,
             string_count(alpha),
             string_count(beta),
-            links_a.as_ptr(),
+            links_a.as_ptr().on(gpu.stream()),
             per(alpha),
-            links_b.as_ptr(),
+            links_b.as_ptr().on(gpu.stream()),
             per(beta),
             at,
             row_begin,
             row_count,
-            c.as_ptr(),
+            c.as_ptr().on(gpu.stream()),
             d,
         )
     };
@@ -161,7 +161,7 @@ pub(crate) fn assemble(
     gamma2: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let gamma2 = write_address(gamma2);
+    let gamma2 = write_address(gamma2, gpu.stream());
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
@@ -171,8 +171,15 @@ pub(crate) fn assemble(
     // SAFETY: `m` and `gamma2` hold n⁴ doubles and `gamma` n² (the
     // contracts); `gamma2` has no other user until the work enqueued here
     // finishes, so it is apart from what it reads.
-    let launch =
-        || unsafe { fb_ci_rdm_assemble(gpu.stream().raw(), n, m.as_ptr(), gamma.as_ptr(), gamma2) };
+    let launch = || unsafe {
+        fb_ci_rdm_assemble(
+            gpu.stream().raw(),
+            n,
+            m.as_ptr().on(gpu.stream()),
+            gamma.as_ptr().on(gpu.stream()),
+            gamma2,
+        )
+    };
     launch_status("fb_ci_rdm_assemble", launch)
 }
 
@@ -223,7 +230,10 @@ pub(crate) fn gather_r_l2(
         count: width,
     } = *span;
     let _current = ScopedDevice::new(gpu.physical());
-    let (r, l2) = (write_address(r), write_address(l2));
+    let (r, l2) = (
+        write_address(r, gpu.stream()),
+        write_address(l2, gpu.stream()),
+    );
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
     #[expect(
         clippy::cast_possible_truncation,
@@ -245,14 +255,14 @@ pub(crate) fn gather_r_l2(
             n,
             string_count(alpha),
             string_count(beta),
-            links_a.as_ptr(),
+            links_a.as_ptr().on(gpu.stream()),
             per(alpha),
-            links_b.as_ptr(),
+            links_b.as_ptr().on(gpu.stream()),
             per(beta),
             begin,
             width,
-            bra.as_ptr(),
-            ket.as_ptr(),
+            bra.as_ptr().on(gpu.stream()),
+            ket.as_ptr().on(gpu.stream()),
             r,
             l2,
         )
@@ -297,9 +307,9 @@ pub(crate) fn gather_phi(
     phi: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let phi = write_address(phi);
+    let phi = write_address(phi, gpu.stream());
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
-    let tables = space.and_then(|(rows, read)| alpha.space(beta, rows, read));
+    let tables = space.and_then(|(rows, read)| alpha.space(gpu.stream(), beta, rows, read));
     let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
     #[expect(
         clippy::cast_possible_truncation,
@@ -323,12 +333,12 @@ pub(crate) fn gather_phi(
             n,
             string_count(alpha),
             string_count(beta),
-            links_a.as_ptr(),
+            links_a.as_ptr().on(gpu.stream()),
             per(alpha),
-            links_b.as_ptr(),
+            links_b.as_ptr().on(gpu.stream()),
             per(beta),
             at,
-            c.as_ptr(),
+            c.as_ptr().on(gpu.stream()),
             phi,
         )
     };
@@ -357,7 +367,7 @@ pub(crate) fn pair_index(
     index: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let index = write_address(index);
+    let index = write_address(index, gpu.stream());
     let links = set.replacements();
     #[expect(
         clippy::cast_possible_truncation,
@@ -374,7 +384,7 @@ pub(crate) fn pair_index(
             gpu.stream().raw(),
             n,
             string_count(set),
-            links.as_ptr(),
+            links.as_ptr().on(gpu.stream()),
             per(set),
             index,
         )
@@ -436,9 +446,9 @@ pub(crate) fn gather_b(
         count: width,
     } = *span;
     let _current = ScopedDevice::new(gpu.physical());
-    let b = write_address(b);
+    let b = write_address(b, gpu.stream());
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
-    let tables = space.and_then(|(rows, read)| alpha.space(beta, rows, read));
+    let tables = space.and_then(|(rows, read)| alpha.space(gpu.stream(), beta, rows, read));
     let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
     #[expect(
         clippy::cast_possible_truncation,
@@ -462,15 +472,15 @@ pub(crate) fn gather_b(
             n,
             string_count(alpha),
             string_count(beta),
-            links_a.as_ptr(),
+            links_a.as_ptr().on(gpu.stream()),
             per(alpha),
-            links_b.as_ptr(),
+            links_b.as_ptr().on(gpu.stream()),
             per(beta),
             at,
             begin,
             width,
-            c.as_ptr(),
-            phi_tilde.as_ptr(),
+            c.as_ptr().on(gpu.stream()),
+            phi_tilde.as_ptr().on(gpu.stream()),
             b,
         )
     };
@@ -527,8 +537,8 @@ pub(crate) fn gather_l2(
         count: width,
     } = *span;
     let _current = ScopedDevice::new(gpu.physical());
-    let l2 = write_address(l2);
-    let tables = space.and_then(|(rows, read)| alpha.space(beta, rows, read));
+    let l2 = write_address(l2, gpu.stream());
+    let tables = space.and_then(|(rows, read)| alpha.space(gpu.stream(), beta, rows, read));
     let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
     #[expect(
         clippy::cast_possible_truncation,
@@ -551,12 +561,12 @@ pub(crate) fn gather_l2(
             n,
             string_count(alpha),
             string_count(beta),
-            index.alpha.as_ptr(),
-            index.beta.as_ptr(),
+            index.alpha.as_ptr().on(gpu.stream()),
+            index.beta.as_ptr().on(gpu.stream()),
             at,
             begin,
             width,
-            phi.as_ptr(),
+            phi.as_ptr().on(gpu.stream()),
             l2,
         )
     };
@@ -607,7 +617,7 @@ pub(crate) fn rebuild(
     x: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let x = write_address(x);
+    let x = write_address(x, gpu.stream());
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
@@ -624,8 +634,8 @@ pub(crate) fn rebuild(
             n,
             tensors,
             block,
-            out.as_ptr(),
-            y.as_ptr(),
+            out.as_ptr().on(gpu.stream()),
+            y.as_ptr().on(gpu.stream()),
             x,
         )
     };
@@ -664,7 +674,7 @@ pub(crate) fn traced_dm2(
     dm2: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let dm2 = write_address(dm2);
+    let dm2 = write_address(dm2, gpu.stream());
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
@@ -680,8 +690,8 @@ pub(crate) fn traced_dm2(
             n,
             electrons,
             tensors,
-            out.as_ptr(),
-            dm1.as_ptr(),
+            out.as_ptr().on(gpu.stream()),
+            dm1.as_ptr().on(gpu.stream()),
             dm2,
         )
     };
@@ -707,7 +717,7 @@ pub(crate) fn consume_eri(
     consume: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let consume = write_address(consume);
+    let consume = write_address(consume, gpu.stream());
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
@@ -716,7 +726,14 @@ pub(crate) fn consume_eri(
     let n = n as i32;
     // SAFETY: both hold n⁴ doubles (the contracts); `consume` has no other
     // user until the work enqueued here finishes, so it is apart from `eri`.
-    let launch = || unsafe { fb_ci_rdm3_consume_eri(gpu.stream().raw(), n, eri.as_ptr(), consume) };
+    let launch = || unsafe {
+        fb_ci_rdm3_consume_eri(
+            gpu.stream().raw(),
+            n,
+            eri.as_ptr().on(gpu.stream()),
+            consume,
+        )
+    };
     launch_status("fb_ci_rdm3_consume_eri", launch)
 }
 
@@ -743,7 +760,7 @@ pub(crate) fn fdm2(
     fdm2: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let fdm2 = write_address(fdm2);
+    let fdm2 = write_address(fdm2, gpu.stream());
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
@@ -759,8 +776,8 @@ pub(crate) fn fdm2(
             ac,
             transition,
             n,
-            eri.as_ptr(),
-            dm3.as_ptr(),
+            eri.as_ptr().on(gpu.stream()),
+            dm3.as_ptr().on(gpu.stream()),
             fdm2,
         )
     };
