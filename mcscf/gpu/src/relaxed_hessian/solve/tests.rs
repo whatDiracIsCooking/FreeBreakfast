@@ -22,7 +22,9 @@ use fb_core::testing::{Seeded, relative_diff};
 use fb_core_gpu::budget::{
     Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, PinnedBuf, Span,
 };
-use fb_core_gpu::flow::{Bus, Dag, Executor, Locks, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{
+    Bus, Dag, Executor, Locks, Placement, Slot, Step, StepStreams, View, WriteScratch,
+};
 use fb_core_gpu::testing::{download_at, ledger, upload_at};
 
 use super::super::{DEFLATION, Response, settle};
@@ -512,7 +514,7 @@ impl Step<Run> for Probe {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

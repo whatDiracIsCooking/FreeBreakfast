@@ -42,7 +42,7 @@ use fb_core::error_handling::{Result, Status};
 use fb_core::testing::fd::extrapolated;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{part, part_mut};
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_integrals::df_eri::ActiveSpaceInto;
 use fb_mcscf::fock::{self, Matrices};
 
@@ -521,7 +521,7 @@ impl Step<Run<ProbeOutput, Corner>> for Probe {
         _: &View<'_, Run<ProbeOutput, Corner>, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

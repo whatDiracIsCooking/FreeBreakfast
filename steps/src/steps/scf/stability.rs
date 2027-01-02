@@ -17,7 +17,7 @@
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};
-use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_integrals::df_eri::{EriManager, PassSize};
 use fb_scf::stability::{self, Kinds, Reference, layout, mode};
 
@@ -395,7 +395,7 @@ impl Step<MainBus> for StabilityStep {
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
-        scratch: &Lease<'_>,
+        scratch: &WriteScratch<'_>,
     ) -> Status {
         files::write(out, view, held, streams, scratch)
     }

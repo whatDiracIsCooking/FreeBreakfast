@@ -18,7 +18,7 @@ pub(crate) use coupling::pair_states;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::device::{DeviceSlice, part};
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_mrpt::caspt2::lagrangian::{Given, RESPONSE};
 use fb_mrpt::intermediates::Lowerings;
 use fb_mrpt::lagrangian::Point as At;
@@ -217,7 +217,7 @@ impl Step<MainBus> for Caspt2ResponseStep {
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
-        scratch: &Lease<'_>,
+        scratch: &WriteScratch<'_>,
     ) -> Status {
         step_files::write(out, view, held, streams, scratch)
     }

@@ -18,7 +18,7 @@ use fb_core::constants::ISOTOPE_MASSES;
 use fb_core::error_handling::Status;
 use fb_core_gpu::budget::{Backing, Budget, Caps, Kind, Ledger, LockId};
 use fb_core_gpu::flow::{
-    Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
+    Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View, WriteScratch,
 };
 use serde_json::Value;
 
@@ -194,7 +194,7 @@ impl Step<Run> for Probe {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

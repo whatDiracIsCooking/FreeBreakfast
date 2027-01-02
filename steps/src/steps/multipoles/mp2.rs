@@ -3,7 +3,7 @@
 
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, Lease};
-use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View, WriteScratch};
 
 use super::options::MultipolesTable;
 use super::{Multipoles, MultipolesOutput, compute, files_of, lines_of, load, output};
@@ -65,7 +65,7 @@ impl Step<MainBus> for Multipoles<Mp2> {
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
-        scratch: &Lease<'_>,
+        scratch: &WriteScratch<'_>,
     ) -> Status {
         files::write(out, view, held, streams, scratch)
     }

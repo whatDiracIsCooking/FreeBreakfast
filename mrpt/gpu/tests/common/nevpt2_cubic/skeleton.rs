@@ -51,7 +51,7 @@ use fb_core::stencil::FIRST_5;
 use fb_core::testing::fd::{self, Ratios};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease};
 use fb_core_gpu::device::{part, part_mut};
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_mcscf::orbital_pairs::Pairs;
 
 use super::super::kappa_of;
@@ -721,7 +721,7 @@ impl Step<Run<ProbeOutput, Vectors>> for Probe {
         _: &View<'_, Run<ProbeOutput, Vectors>, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

@@ -33,7 +33,7 @@
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::device::part;
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_core_gpu::scope;
 #[cfg(doc)]
 use fb_mcscf::gradient;
@@ -282,7 +282,7 @@ impl Step<MainBus> for DfGradient<Casscf> {
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
-        scratch: &Lease<'_>,
+        scratch: &WriteScratch<'_>,
     ) -> Status {
         files::write(out, view, held, streams, scratch)
     }

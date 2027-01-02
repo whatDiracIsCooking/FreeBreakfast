@@ -37,7 +37,7 @@ use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::part;
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_core_gpu::testing::upload_at;
 use fb_mrpt::nevpt2::cubic::product::{line_len, product_terms};
 use fb_mrpt::nevpt2::cubic_product::{
@@ -281,7 +281,7 @@ impl Step<Run<Got, Job>> for Probe {
         _: &View<'_, Run<Got, Job>, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

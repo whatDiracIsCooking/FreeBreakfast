@@ -27,7 +27,7 @@ use common::nevpt2_reference_point::{self as reference_point, GAUGE, Golden, Phy
 use common::water::{self, EriS, Run, Sa, Shared};
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Layout, Lease};
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 
 use crate::common;
 
@@ -138,7 +138,7 @@ impl Step<Run<ProbeOutput, Golden>> for Probe {
         _: &View<'_, Run<ProbeOutput, Golden>, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

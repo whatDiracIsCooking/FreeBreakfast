@@ -68,7 +68,7 @@ use fb_core::stencil::FIRST_5;
 use fb_core::testing::{Seeded, max_abs_diff};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_mrpt::class::Class;
 use fb_mrpt::nevpt2::adjoint::sc_adjoint;
@@ -575,7 +575,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
         _: &View<'_, Run<ProbeOutput, Write>, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

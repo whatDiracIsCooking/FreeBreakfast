@@ -39,7 +39,7 @@ use fb_core_gpu::budget::{
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
-    staging,
+    WriteScratch, staging,
 };
 use fb_integrals::df_eri::{Bases, EriDims, EriManager, pair_columns};
 use fb_mrpt::integrals::{Counts, MoBlocks, mo_blocks, mo_blocks_least, mo_blocks_scratch};
@@ -232,7 +232,7 @@ impl Step<Run> for EriS {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
@@ -372,7 +372,7 @@ impl Step<Run> for Probe {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

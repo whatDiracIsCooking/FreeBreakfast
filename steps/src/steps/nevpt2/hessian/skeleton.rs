@@ -7,7 +7,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, Kind, Layout, Lease, Span};
 use fb_core_gpu::device::part;
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals_host::df_metric_hessian::metric_hessian;
 use fb_integrals_host::s_overlap_hessian::overlap_hessian;
@@ -273,7 +273,7 @@ impl Step<MainBus> for Nevpt2HessianSkeletonStep {
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
-        scratch: &Lease<'_>,
+        scratch: &WriteScratch<'_>,
     ) -> Status {
         files::write(out, view, held, streams, scratch)
     }

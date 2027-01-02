@@ -33,7 +33,7 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, LockId, Pinned
 use fb_core_gpu::device::{
     DeviceSlice, Part as Piece, PartMut as PieceMut, Stream, part, part_mut,
 };
-use fb_core_gpu::flow::{Held, StepStreams, View, upload};
+use fb_core_gpu::flow::{Held, StepStreams, View, WriteScratch, upload};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -600,10 +600,9 @@ fn put(w: &mut dyn Write, data: &[f64]) -> Status {
 /// Step `S`'s write: each file of its list into `output` from the part
 /// of `out` it holds, under a temporary name then renamed, with no
 /// fsync; a device array downloaded from gpu0 into its pinned staging
-/// first, on the stream the step's work on gpu0 ends on, after every
-/// other stream of the step there joins it, and read on the host once
-/// that download is done: the write's named host wait
-/// (`docs/programming_model.md`, "Granularity"). Nothing with `output`
+/// first, behind everything the step enqueued ([`WriteScratch::end`]), and
+/// read on the host once that download is done
+/// ([`WriteEnd::read`](fb_core_gpu::flow::WriteEnd::read)). Nothing with `output`
 /// unset (a test's).
 ///
 /// # Errors
@@ -614,11 +613,17 @@ pub(crate) fn write<S: Entry>(
     view: &View<'_, MainBus, S>,
     held: &mut Held<'_>,
     streams: &StepStreams,
-    scratch: &Lease<'_>,
+    scratch: &WriteScratch<'_>,
 ) -> Status {
     let shared = view.shared();
     let Some(dir) = &shared.config.output else {
         return Ok(());
+    };
+    let no_copy = |file: &str| {
+        Error::config(format!(
+            "step '{}' writes {file} with no copy of it on gpu0",
+            S::NAME
+        ))
     };
     let files = S::files(&shared.config, &shared.dims);
     for (file, span) in files.iter().zip(staging(&files).1) {
@@ -640,44 +645,33 @@ pub(crate) fn write<S: Entry>(
                 },
                 Some(span),
             ) => {
-                let end = end_stream::<S>(held, streams)?;
-                let mut staged = scratch.pinned(GPU0, span);
+                let end = scratch.end(held, streams, GPU0)?;
                 // The last column first, each down into the staging's
                 // front then moved to its place.
-                for (j, column) in get(out).iter().enumerate().rev() {
-                    let len = column.len();
-                    #[expect(
-                        clippy::disallowed_methods,
-                        reason = "a step's write reads a device array for its file after the step's last enqueue (docs/programming_model.md, \"Granularity\")"
-                    )]
-                    let back = end.download(staged, column)?.sync()?;
-                    staged = back;
-                    staged.copy_within(0..len, j * len);
+                let Some((last, before)) = get(out).split_last() else {
+                    return Err(no_copy(file.name));
+                };
+                let mut staged = end.read(end.staging(span), last)?;
+                staged.copy_within(0..last.len(), before.len() * last.len());
+                for (j, column) in before.iter().enumerate().rev() {
+                    staged = end.read(staged.into(), column)?;
+                    staged.copy_within(0..column.len(), j * column.len());
                 }
                 fb_io::npy::write_npy(&path, &file.shape, &staged[..elements(&file.shape)])?;
             }
             (Part::Device { get, .. }, Some(span)) => {
                 let Some(gpu0) = get(out).first() else {
-                    return Err(Error::config(format!(
-                        "step '{}' writes {} with no copy of it on gpu0",
-                        S::NAME,
-                        file.name
-                    )));
+                    return Err(no_copy(file.name));
                 };
-                let end = end_stream::<S>(held, streams)?;
-                let read = end.download(scratch.pinned(GPU0, span), gpu0)?;
-                #[expect(
-                    clippy::disallowed_methods,
-                    reason = "a step's write reads a device array for its file after the step's last enqueue (docs/programming_model.md, \"Granularity\")"
-                )]
-                let host = read.sync()?;
+                let end = scratch.end(held, streams, GPU0)?;
+                let host = end.read(end.staging(span), gpu0)?;
                 fb_io::npy::write_npy(&path, &file.shape, &host)?;
             }
             (Part::Record { get, .. }, _) => write_json(&path, &get(out, shared))?,
             (Part::Text { put }, _) => write_renamed(&path, |w| put(out, shared, w))?,
             (Part::Rows { get, .. }, Some(span)) => {
-                let end = end_stream::<S>(held, streams)?;
-                let mut staged = scratch.pinned(GPU0, span);
+                let end = scratch.end(held, streams, GPU0)?;
+                let mut staging = end.staging(span);
                 let header = fb_io::npy::npy_header(&file.shape)?;
                 write_renamed(&path, |w| {
                     w.write_all(&header).map_err(|e| Error::io(e.to_string()))?;
@@ -689,16 +683,11 @@ pub(crate) fn write<S: Entry>(
                             }
                             Run::Device(piece) => piece,
                         };
-                        for at in (0..piece.len()).step_by(staged.len().max(1)) {
-                            let len = staged.len().min(piece.len() - at);
-                            let read = end.download(staged, &part(&piece, at, len))?;
-                            #[expect(
-                                clippy::disallowed_methods,
-                                reason = "a step's write reads a device array for its file after the step's last enqueue (docs/programming_model.md, \"Granularity\")"
-                            )]
-                            let back = read.sync()?;
-                            staged = back;
+                        for at in (0..piece.len()).step_by(staging.len().max(1)) {
+                            let len = staging.len().min(piece.len() - at);
+                            let staged = end.read(staging, &part(&piece, at, len))?;
                             put(w, &staged[..len])?;
+                            staging = staged.into();
                         }
                     }
                     Ok(())
@@ -743,7 +732,8 @@ pub(crate) fn read_back<S: Entry, R: DeserializeOwned>(file: &str, record: Value
         .map_err(|e| Error::config(format!("[{}] load = true: '{file}': {e}", S::TABLE)))
 }
 
-/// The stream step `S`'s work on gpu0 ends on: gpu0's own when the step
+/// The stream step `S`'s load uploads on, the one its work on gpu0 ends on
+/// (a write's is [`WriteScratch::end`]'s): gpu0's own when the step
 /// holds its lock, else the step's first stream there, with every other
 /// stream of the step on gpu0 joined into it, so what is enqueued on it
 /// next runs after all the step enqueued there.
@@ -762,7 +752,7 @@ fn end_stream<'a, S: Entry>(
     } else {
         let Some(first) = sides.first() else {
             return Err(Error::config(format!(
-                "step '{}' downloads from gpu0 for its file with no stream there",
+                "step '{}' loads its file onto gpu0 with no stream there",
                 S::NAME
             )));
         };

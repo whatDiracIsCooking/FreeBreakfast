@@ -48,7 +48,7 @@ use fb_core_gpu::budget::{
 };
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, part, part_mut, syevd_lwork};
 use fb_core_gpu::flow::{
-    Bus, Dag, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
+    Bus, Dag, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View, WriteScratch,
 };
 use fb_core_gpu::testing::upload_at;
 use fb_integrals::df_eri::{
@@ -366,7 +366,7 @@ impl<P: Send + Sync + 'static, E: Send + Sync + 'static> Step<Run<P, E>> for Eri
         _: &View<'_, Run<P, E>, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

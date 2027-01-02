@@ -73,6 +73,7 @@ use fb_core_gpu::budget::{Backing, Budget, Caps, Kind, Layout, Lease, Ledger, Lo
 use fb_core_gpu::device::{ForkStream, GpuResources};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, GpuStreams, Held, Locks, Placement, Slot, Step, StepStreams, View,
+    WriteScratch,
 };
 use fb_core_gpu::testing::{download, ledger, upload};
 
@@ -450,7 +451,7 @@ impl Step<Pair> for Right {
         _: &View<'_, Pair, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
@@ -541,7 +542,7 @@ impl Step<Pair> for Left {
         _: &View<'_, Pair, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

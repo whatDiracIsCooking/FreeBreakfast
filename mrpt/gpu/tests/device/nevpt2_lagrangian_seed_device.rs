@@ -46,7 +46,7 @@ use fb_core::error_handling::{Result, Status};
 use fb_core::testing::{Seeded, max_abs_diff};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, Part, part};
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mrpt::caspt2::{Space, canonicalize, canonicalize_scratch, fock, fock_scratch};
@@ -593,7 +593,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
         _: &View<'_, Run<ProbeOutput, ()>, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

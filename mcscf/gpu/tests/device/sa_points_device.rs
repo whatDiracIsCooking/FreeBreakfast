@@ -27,7 +27,7 @@ use fb_core::error_handling::{Result, Status};
 use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{Budget, Kind, Layout, Lease};
 use fb_core_gpu::device::part;
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_mcscf::dynamic_weights::DynamicWeights;
 
 use crate::common::{self, fd};
@@ -147,7 +147,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         _: &View<'_, Run<ProbeOutput, Extra>, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

@@ -25,7 +25,7 @@ use common::water::{self, EriS, Run, Sa, Shared};
 use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::{max_abs, sum_rule, symmetrize};
 use fb_core_gpu::budget::{Budget, Kind, Layout, Lease};
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_integrals_host::pool::HostPool;
 
 use crate::common;
@@ -143,7 +143,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         _: &View<'_, Run<ProbeOutput, Extra>, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

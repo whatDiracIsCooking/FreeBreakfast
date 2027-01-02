@@ -43,7 +43,7 @@ use fb_core_gpu::budget::{
 };
 use fb_core_gpu::device::HANDLE_WORKSPACE_BYTES;
 use fb_core_gpu::flow::{
-    Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
+    Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View, WriteScratch,
 };
 use fb_stamps::accd::coulomb_distance;
 use fb_steps::{
@@ -1103,7 +1103,7 @@ impl<const BYTES: usize> Step<HeapBus> for Heap<BYTES> {
         _: &View<'_, HeapBus, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

@@ -47,7 +47,7 @@ use fb_core::primitives::max_abs;
 use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease};
 use fb_core_gpu::device::{OP_N, part, part_mut, split_at_mut};
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_mrpt::nevpt2::tangent::builders_tangent;
 
 use crate::common;
@@ -301,7 +301,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         _: &View<'_, Run<ProbeOutput, Extra>, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

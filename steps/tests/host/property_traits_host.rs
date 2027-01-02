@@ -23,7 +23,9 @@ use std::sync::Arc;
 
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Backing, Budget, Cap, Caps, Lease, Ledger};
-use fb_core_gpu::flow::{Bus, Dag, Executor, Held, Locks, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{
+    Bus, Dag, Executor, Held, Locks, Slot, Step, StepStreams, View, WriteScratch,
+};
 
 /// The probe's bus: a slot a step name, the property steps' shared by
 /// every method.
@@ -127,7 +129,7 @@ macro_rules! step {
                 _: &View<'_, Run, Self>,
                 _: &mut Held<'_>,
                 _: &StepStreams,
-                _: &Lease<'_>,
+                _: &WriteScratch<'_>,
             ) -> Status {
                 Ok(())
             }
@@ -230,7 +232,7 @@ where
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

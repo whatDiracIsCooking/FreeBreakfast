@@ -113,8 +113,9 @@ pub(crate) struct LeaseRegion {
     pub(crate) host: bool,
 }
 
-/// A step's scratch for the length of one body, `compute` or `load`, or
-/// of its `write`: its region of each scratch pool.
+/// A step's scratch for the length of one body, `compute` or `load`, or,
+/// behind a [`WriteScratch`](crate::flow::WriteScratch), of its `write`:
+/// its region of each scratch pool.
 ///
 /// It borrows from the ledger, and what it carves borrows from it, so
 /// nothing carved can be stored in an `Output`, which is `'static`:
@@ -354,8 +355,9 @@ unsafe impl<T> DeviceSliceMut<T> for DeviceScratch<'_, T> {
 /// A copy's `Pending` dropped unsynced leaks it at no cost: its bytes stay
 /// carved until the lease drops, which is when the body returns, before
 /// the step-end sync. Only the step's own `write` leases the region again
-/// before that sync, and it waits for the step's work on the GPU before
-/// the host writes there (`docs/step.md`, "compute, load and write").
+/// before that sync, as a [`WriteScratch`](crate::flow::WriteScratch),
+/// which hands the host a slice only once a download behind the step's work
+/// has been waited for (`docs/step.md`, "compute, load and write").
 pub struct PinnedScratch<'a, T> {
     ptr: *mut T,
     len: usize,
@@ -389,9 +391,9 @@ impl<T: Plain> DerefMut for PinnedScratch<'_, T> {
 // the lease drops. The body's drops when the body returns, its copies
 // perhaps still in flight: until the step-end sync has finished them no
 // other step leases these bytes (the closure and the locks), and the
-// step's own `write`, which may, joins its streams on the GPU and waits
-// before the host writes there (`docs/step.md`, "compute, load and
-// write").
+// step's own `write`, which may, reaches them as a `WriteScratch`, whose
+// slices come only from a `WriteEnd::read`, after the step's streams were
+// joined and waited for (`docs/step.md`, "compute, load and write").
 unsafe impl<T: Plain> HostSlice<T> for PinnedScratch<'_, T> {
     fn as_ptr(&self) -> *const T {
         self.ptr

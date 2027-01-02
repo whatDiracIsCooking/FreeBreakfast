@@ -38,7 +38,7 @@ use fb_core_gpu::budget::{
 };
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{
-    Bus, Dag, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
+    Bus, Dag, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View, WriteScratch,
 };
 use fb_integrals::df_eri::{Bases, Density, EriDims, EriManager, JkSum};
 use serde_json::Value;
@@ -334,7 +334,7 @@ impl<X: Send + Sync + 'static, P: Send + Sync + 'static> Step<Run<X, P>> for Eri
         _: &View<'_, Run<X, P>, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

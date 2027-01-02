@@ -30,7 +30,7 @@ use std::marker::PhantomData;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Claim, DeviceBuf, HeapBuf, Kind, Lease};
 use fb_core_gpu::device::{DeviceSlice, Part, part};
-use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_integrals::df_eri::{CrossSide, DEFAULT_MEM_PER_GPU, EriManager, GradientAt, GradientInto};
 use serde::Deserialize;
 use serde_json::json;
@@ -353,7 +353,7 @@ impl Step<MainBus> for DfGradient<Scf> {
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
-        scratch: &Lease<'_>,
+        scratch: &WriteScratch<'_>,
     ) -> Status {
         files::write(out, view, held, streams, scratch)
     }

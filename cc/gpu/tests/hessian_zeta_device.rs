@@ -64,6 +64,7 @@ use fb_core_gpu::budget::{Backing, Budget, Caps, Kind, Lease, Ledger, LockId};
 use fb_core_gpu::device::{ForkStream, GpuResources};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, GpuStreams, Held, Locks, Placement as Gpus, Slot, Step, StepStreams, View,
+    WriteScratch,
 };
 use fb_core_gpu::testing::{download, ledger, upload};
 
@@ -596,7 +597,7 @@ impl Step<Run> for Zeta {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

@@ -3,9 +3,8 @@
 //! cc-pVDZ-JKFIT, unscreened (`schwarz_threshold = 0`), at a fixed
 //! `D = 2 C Cᵀ`, `C` a fixed `n_ao × 5` of mixed sign. Each run is a plan
 //! of two steps on one GPU, or on every GPU of a list, as the steps run
-//! them: one that builds the
-//! manager's B from the host's metric, and a probe that reads the manager
-//! and calls the pass, or a J/K call, as a reader does.
+//! them: one that builds the manager's B from the host's metric, and a probe
+//! that reads the manager and calls the pass, or a J/K call, as a reader does.
 //!
 //! Each case's doc comment holds its bar and the bar's derivation.
 
@@ -33,6 +32,7 @@ use fb_core_gpu::budget::{
 use fb_core_gpu::device::{OP_N, OP_T, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
+    WriteScratch,
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
@@ -230,7 +230,7 @@ impl Step<Run> for EriS {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
@@ -420,7 +420,7 @@ impl Step<Run> for Probe {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
@@ -1238,7 +1238,7 @@ impl<const ONE: bool> Step<Run> for FitProbe<ONE> {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
@@ -1381,7 +1381,7 @@ impl Step<Run> for FitParts {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
@@ -1765,7 +1765,7 @@ impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
@@ -2071,7 +2071,7 @@ impl Step<Run> for DensityProbe {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
@@ -2273,7 +2273,7 @@ impl Step<Run> for NoPairProbe {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
@@ -2537,7 +2537,7 @@ impl<const PAIRS: bool, const TWIN: bool> Step<Run> for StoresProbe<PAIRS, TWIN>
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

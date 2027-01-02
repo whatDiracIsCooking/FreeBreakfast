@@ -59,7 +59,7 @@ use common::nevpt2_water::{
 use fb_core::error_handling::{ErrorKind, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{part, part_mut};
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_mcscf::dynamic_response;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::zvector::{BlockSpans, Dynamic, Lambda, rotating_pairs};
@@ -367,7 +367,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
         _: &View<'_, Run<ProbeOutput, ()>, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

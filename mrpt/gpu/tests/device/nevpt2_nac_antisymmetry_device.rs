@@ -77,7 +77,7 @@ use fb_core::primitives::max_abs;
 use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_core_gpu::testing::download_at;
 use fb_mcscf::gradient::MoAdjoint;
 use fb_mcscf::nac::Combination;
@@ -652,7 +652,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
         _: &View<'_, Run<ProbeOutput, Contraction>, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

@@ -92,6 +92,11 @@ impl Held<'_> {
             .collect()
     }
 
+    /// Every held GPU with its own stream, ascending.
+    pub(super) fn own_streams(&self) -> impl Iterator<Item = (usize, &Stream)> {
+        (self.gpus.iter().enumerate()).filter_map(|(gpu, g)| Some((gpu, g.as_ref()?.stream())))
+    }
+
     /// The locks held, in the order the wrapper took them: the rank.
     #[must_use]
     pub fn taken(&self) -> &[LockId] {

@@ -131,7 +131,9 @@ use fb_core::primitives::max_abs;
 use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{OP_N, part, part_mut};
-use fb_core_gpu::flow::{Bus, Held, Placement, Plan, Slot, Step, StepStreams, View, fan_out};
+use fb_core_gpu::flow::{
+    Bus, Held, Placement, Plan, Slot, Step, StepStreams, View, WriteScratch, fan_out,
+};
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, Density, EriManager, JkSum};
 use fb_integrals_host::df_gradient::{
     one_electron_terms, sum as df_gradient_sum, two_electron_term,
@@ -761,7 +763,7 @@ impl Step<Run> for Probe {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

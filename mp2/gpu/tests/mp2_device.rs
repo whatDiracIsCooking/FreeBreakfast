@@ -73,7 +73,9 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::{Backing, Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::part;
-use fb_core_gpu::flow::{Bus, Held, Placement, Plan, Slot, Step, StepStreams, View, fan_out};
+use fb_core_gpu::flow::{
+    Bus, Held, Placement, Plan, Slot, Step, StepStreams, View, WriteScratch, fan_out,
+};
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
 use fb_mp2::{PairPhase, Share, Sources, sum};
 use serde_json::Value;
@@ -284,7 +286,7 @@ impl Step<Run> for Probe {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

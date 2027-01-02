@@ -93,7 +93,7 @@ use fb_core::primitives::max_abs;
 use fb_core::testing::{fast_tests, relative_diff};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut, split_at_mut};
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_mcscf::zvector::{BlockSpans, Lambda, rotating_pairs};
 use fb_mrpt::functional::Functional;
@@ -380,7 +380,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
         _: &View<'_, Run<ProbeOutput, ()>, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
@@ -1169,7 +1169,7 @@ impl Step<Run<SaOutput, Case>> for SaProbe {
         _: &View<'_, Run<SaOutput, Case>, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

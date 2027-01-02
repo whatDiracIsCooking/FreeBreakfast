@@ -22,7 +22,7 @@ pub(in crate::steps) mod tenants;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};
 use fb_core_gpu::device::{DeviceSlice, part};
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_integrals::df_eri::{EriManager, PassSize};
 use fb_mrpt::integrals::{Counts, mo_blocks_least};
 use fb_mrpt::intermediates::Lowerings;
@@ -371,7 +371,7 @@ impl Step<MainBus> for Nevpt2Step {
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
         streams: &StepStreams,
-        scratch: &Lease<'_>,
+        scratch: &WriteScratch<'_>,
     ) -> Status {
         files::write(out, view, held, streams, scratch)
     }

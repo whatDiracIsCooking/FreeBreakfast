@@ -23,9 +23,8 @@
 //!   `orbital_source` over Φ's h̄ and Λ, along C → C (1 + θ) for a random θ
 //!   over every pair, h and B moved in the MO basis, Σ θ X against the
 //!   difference within 1e-7 of Σ |θ X|. Φ at the point is the guard,
-//!   within 1e-10 of itself (the roots are the solver's at a 1e-12
-//!   residual in each process). h̄ is z bitwise, Λ exactly symmetric and
-//!   𝒲 symmetric within 1e-14 of its largest.
+//!   within 1e-10 of itself (each process solves the roots to 1e-12). h̄ is z
+//!   bitwise, Λ exactly symmetric and 𝒲 symmetric within 1e-14 of its largest.
 //! - **In aux batches against whole**
 //!   (`phis_adjoint_in_aux_batches_is_the_whole_ones_at_one_and_three_roots`):
 //!   `zc::adjoint_batched` under `with_tile_cap` ([`BATCH_CAP`], seventeen
@@ -84,6 +83,7 @@ use fb_core_gpu::budget::{
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut, syevd_lwork};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
+    WriteScratch,
 };
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::{Bases, EriDims, EriManager, pair_columns};
@@ -462,7 +462,7 @@ impl Step<Run> for EriS {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
@@ -1378,7 +1378,7 @@ impl Step<Run> for Probe {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
