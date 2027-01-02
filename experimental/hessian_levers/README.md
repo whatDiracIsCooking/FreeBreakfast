@@ -24,7 +24,7 @@ RX 9060 XT (16 GiB), its "today" too. The two cards' seconds share no table.
 | [`ccsd_fp32.md`](ccsd_fp32.md) | #7911 | `ccsd_fp32` | DF-CCSD's first-order solves by fp32 sigmas, with one fp64 sigma a column |
 | [`ccsd_products.md`](ccsd_products.md) | #7860 | `ccsd_products` | DF-CCSD's per-coordinate host products by threaded dgemm and on the GPU |
 | [`mp2_response.md`](mp2_response.md) | #7861 | `mp2_response` | DF-MP2's first-order response phase without rebuilding the zeroth-order amplitudes |
-| `cross_terms.md` (to come) | #7862 | `cross_terms` | `df_hessian`'s cross terms with the half-transformed integrals held across walks |
+| [`cross_terms.md`](cross_terms.md) | #7862 | `cross_terms` | `df_hessian`'s cross terms with the half-transformed integrals held across walks |
 
 ## Adding a prototype
 
