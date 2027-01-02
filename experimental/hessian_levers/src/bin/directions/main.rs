@@ -23,7 +23,7 @@ use std::sync::Arc;
 
 use fb_core::error_handling::Result;
 use fb_core::primitives::max_abs;
-use fb_hessian_levers::{Row, Spec, converge, provenance, repository, scratch_directory, table};
+use fb_hessian_levers::{Row, Spec, converge, provenance, scratch_directory, table};
 use fb_mrpt::nevpt2::hessian::Coordinates;
 
 use state::{State, Today};
