@@ -118,7 +118,8 @@ row is `**unenforced** (not built: ...)` ships that row's check and flips it
 
 **Gates:** the push gate's tier 4 (`devtools/test.py push`: the tests of
 the affected crates that link, on a card), and CI's `lint` (`cargo-lint`:
-`cargo fmt --check`, clippy `-D warnings` on every member) and `link-free`
+`cargo fmt --check`, clippy `-D warnings` and `cargo check --lib --bins` on
+every member) and `link-free`
 (tiers 1 to 3, and `cargo doc -D warnings` on every member), the crates
 that link linted and documented under `FB_RUST_DOC_ONLY=1`, with no
 library built. The commit hook mirrors
@@ -308,7 +309,8 @@ it, over the whole tree, so a `--no-verify` commit is still caught.
 - **CI** (`.github/workflows/ci.yml`, every PR): `lint` (ruff, the format
   check, cmake-lint, the C++ greps, pre-commit's file-shape hooks over
   every file, and `devtools/test.py cargo-lint`:
-  `cargo fmt --check` and clippy `-D warnings` over every member),
+  `cargo fmt --check`, clippy `-D warnings` and `cargo check --lib --bins`
+  over every member),
   `link-free` (`devtools/test.py link-free`, tiers 1 to 3: `cargo test` in
   debug over the workspace members whose graph declares no `links` (no
   `wwr-sys`, no kernel library's crate; found by `cargo tree`, never listed),

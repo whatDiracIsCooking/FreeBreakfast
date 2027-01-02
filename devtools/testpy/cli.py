@@ -104,7 +104,8 @@ def parse(argv: list[str]) -> argparse.Namespace:
         help="tiers 1 to 3: cargo test and cargo doc over the link-free crates (CI's)",
     )
     lint = gates.add_parser(
-        "cargo-lint", help="cargo fmt --check and clippy on the link-free crates (CI's)"
+        "cargo-lint",
+        help="cargo fmt --check, clippy and cargo check on every crate (CI's)",
     )
     lint.add_argument(
         "--fmt-only",

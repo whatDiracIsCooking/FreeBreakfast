@@ -138,9 +138,10 @@ pub(crate) struct LeaseRegion {
 /// }
 /// ```
 ///
-/// A step holds one lease at a time, no two live leases' regions meet
-/// ([`Ledger::lease`]), and two scratch slices carved from one never meet: each carve is recorded, always on, so two
-/// layouts over one region cannot hand out the same bytes twice.
+/// The step wrapper makes it. A step holds one lease at a time, no two live
+/// leases' regions meet, and two scratch slices carved from one never meet:
+/// each carve is recorded, always on, so two layouts over one region cannot
+/// hand out the same bytes twice.
 pub struct Lease<'r> {
     pub(crate) ledger: &'r Ledger,
     pub(crate) step: String,
@@ -269,7 +270,7 @@ impl Lease<'_> {
         // (`fb_core::pack::pack`), and a finished node is finished device
         // work, its locks released only after the wrapper's step-end sync,
         // so while this lease lives no other step touches these bytes, and
-        // `Ledger::lease` refuses one that would.
+        // `Ledger::lend` refuses one that would.
         // Within the step, `carve` keeps its scratch apart.
         DeviceScratch {
             ptr: self.carve(gpu, Kind::Device, &span),

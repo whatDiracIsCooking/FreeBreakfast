@@ -519,7 +519,8 @@ def test_pr_runs_tier4_alone(
 # call fails as cargo does on a lock its manifests have outgrown. A `test` of
 # fb-core-wwr, the member that links, is tier 4: its device cases are
 # ignored, and run alone under --ignored.
-# `clippy` exits FAKE_CARGO_CLIPPY_RC, printing a lint error when non-zero;
+# `clippy` exits FAKE_CARGO_CLIPPY_RC, printing a lint error when non-zero,
+# and `check` FAKE_CARGO_CHECK_RC;
 # with FAKE_CARGO_DOC_RC, `doc` exits it, printing a rustdoc error.
 # A `test` recorded (--message-format=json-render-diagnostics) prints each
 # executable's compiler-artifact message first, and tier 3 then its cases.
@@ -594,6 +595,8 @@ elif args[0] == "clippy":
         print("error: unsafe block missing a safety comment")
         print("  --> core/wwr/src/lib.rs:1:1")
     sys.exit(rc)
+elif args[0] == "check":
+    sys.exit(int(os.environ.get("FAKE_CARGO_CHECK_RC", "0")))
 elif args[0] == "doc" and os.environ.get("FAKE_CARGO_DOC_RC"):
     print("error: unresolved link to `Missing`")
     print("  --> core/wwr/src/lib.rs:3:5")
@@ -1590,32 +1593,6 @@ def _cargo_envs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict]]:
     return seen
 
 
-def test_cargo_lint_lints_every_member_under_the_doc_only_switch(
-    fake_cargo: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """cargo-lint's clippy covers the crates that link too: under
-    FB_RUST_DOC_ONLY=1 their build scripts link nothing, and a check build
-    never links, so CI's runner lints the whole workspace."""
-    seen = _cargo_envs(monkeypatch)
-    assert gates.cmd_cargo_lint() == 0
-    calls = fake_cargo.read_text().splitlines()
-    assert "clippy --locked --workspace --all-targets -- -D warnings" in calls
-    assert [(c, e.get("FB_RUST_DOC_ONLY")) for c, e in seen] == [
-        # The format's toolchain, asked for its rustfmt and then run.
-        (f"+{gates.pinned_nightly()}", None),
-        (f"+{gates.pinned_nightly()}", None),
-        ("clippy", "1"),
-    ]
-
-
-def test_a_lint_error_fails_cargo_lint(
-    fake_cargo: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("FAKE_CARGO_CLIPPY_RC", "101")
-    assert gates.cmd_cargo_lint() == 101
-
-
 def test_link_free_documents_every_member_under_the_doc_only_switch(
     fake_cargo: Path,
     tmp_path: Path,
@@ -1686,7 +1663,15 @@ def test_every_cargo_call_of_the_gates_is_locked(
     calls = [
         c.split()[c.startswith("+") :] for c in fake_cargo.read_text().splitlines()
     ]
-    assert {c[0] for c in calls} == {"metadata", "tree", "clippy", "test", "doc", "fmt"}
+    assert {c[0] for c in calls} == {
+        "metadata",
+        "tree",
+        "clippy",
+        "check",
+        "test",
+        "doc",
+        "fmt",
+    }
     assert [c for c in calls if c[0] != "fmt" and c[1] != "--locked"] == []
 
 

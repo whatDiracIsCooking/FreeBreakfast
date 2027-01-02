@@ -551,12 +551,17 @@ def rustfmt_unavailable(fmt: list[str]) -> str | None:
 
 
 def cmd_cargo_lint(*, fmt_only: bool = False) -> int:
-    """CI's Rust lint: `cargo +<pin> fmt --all --check` (fmt_check_cmd), and
-    `cargo clippy --workspace --all-targets -D warnings` over every member, the
-    ones that link included, under FB_RUST_DOC_ONLY=1: every build script
-    that links reads it and links nothing (capi_dir.rs), and a check build
-    never links, so no CMake build is needed. `fmt_only`: the format check
-    alone, the commit hook's mirror of it, which takes seconds."""
+    """CI's Rust lint: `cargo +<pin> fmt --all --check` (fmt_check_cmd),
+    `cargo clippy --workspace --all-targets -D warnings` and `cargo check
+    --workspace --lib --bins` over every member, the ones that link
+    included, under FB_RUST_DOC_ONLY=1: every build script that links reads
+    it and links nothing (capi_dir.rs), and a check build never links, so no
+    CMake build is needed. The check is the shipped build's: clippy's test
+    targets turn on the dev-dependencies' `test-support` features, under
+    which a library's call of a test build's item compiles. It comes second,
+    in clippy's target directory, to reuse the dependencies clippy checked.
+    `fmt_only`: the format check alone, the commit hook's mirror of it,
+    which takes seconds."""
     if shutil.which("cargo") is None:
         say("cargo-lint: cargo not found -- skipped (the toolchain is the container's)")
         return 0
@@ -572,11 +577,12 @@ def cmd_cargo_lint(*, fmt_only: bool = False) -> int:
     if fmt_only:
         return rc
     clippy = cargo_cmd("clippy", "--workspace", "--all-targets", "--", "-D", "warnings")
-    say(f"--- {' '.join(clippy)} ---")
-    proc = subprocess.run(
-        clippy, cwd=REPO_ROOT, env=cargo_env() | {"FB_RUST_DOC_ONLY": "1"}, check=False
-    )
-    return rc or proc.returncode
+    env = cargo_env() | {"FB_RUST_DOC_ONLY": "1"}
+    for cmd in (clippy, cargo_cmd("check", "--workspace", "--lib", "--bins")):
+        say(f"--- {' '.join(cmd)} ---")
+        proc = subprocess.run(cmd, cwd=REPO_ROOT, env=env, check=False)
+        rc = rc or proc.returncode
+    return rc
 
 
 # The link-free command's log: beside its target directory, not in
