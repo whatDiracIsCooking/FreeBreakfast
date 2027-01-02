@@ -16,10 +16,10 @@ use fb_core_gpu::budget::{Layout, Lease};
 use fb_core_gpu::device::{DeviceSlice, part};
 use fb_core_gpu::flow::{Held, Step, View};
 use fb_mcscf::df_hessian::{
-    CpInputs, CpOutput, CpStacks, CpZ, cp_columns, cp_layout, cp_pair_columns, cp_response,
+    CpInputs, CpOutput, CpRun, CpStacks, CpZ, cp_columns, cp_layout, cp_pair_columns, cp_response,
 };
 
-use super::beside_qd;
+use super::cp::cp_run;
 use super::files::CasscfHessianResponseOutput;
 use super::response::CasscfHessianResponseStep;
 use super::tenants::{atoms, every_first, own};
@@ -78,12 +78,13 @@ pub(super) fn compute(
     } else {
         kept_pairs(ev.as_deref(), pairs)?
     };
+    let run = cp_run(shared);
     let t = cp_layout(
         (&mut Layout::new(), &mut Layout::new()),
         &dims.eri,
         orbitals,
         &out.sets,
-        (weights, dynamic.is_some()),
+        (weights, dynamic.is_some(), run),
         at,
     )?
     .with_pair_columns(kept.len());
@@ -137,7 +138,7 @@ pub(super) fn compute(
     };
     // Beside a QD [nevpt2] the CP columns alone: the root's terms are
     // nevpt2_hessian_response's (`docs/nevpt2_hessian.md`, "Steps").
-    if averaged && beside_qd(&shared.config) {
+    if run == CpRun::Columns {
         if !kept.is_empty() {
             let further = (&kept[..], &mut out.pairs_h_lambda[..]);
             return cp_pair_columns(x, held, (t, scratch), further, &mut into);

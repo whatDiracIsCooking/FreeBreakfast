@@ -59,8 +59,8 @@ use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::derivative::Point as DerivativePoint;
 use fb_mcscf::df_cubic::{K2Inputs, ResponseSpans, mixture, response_least};
 use fb_mcscf::df_hessian::{
-    BodyInputs, BodyOut, BodySpans, CpInputs, CpOutput, CpStacks, CpZ, FIELD_TERMS, HessianStacks,
-    ResponseZ, body, cp_layout, cp_response_with, stack_columns, total,
+    BodyInputs, BodyOut, BodySpans, CpInputs, CpOutput, CpRun, CpStacks, CpZ, FIELD_TERMS,
+    HessianStacks, ResponseZ, body, cp_layout, cp_response_with, stack_columns, total,
 };
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian_response::RESPONSE_TERMS;
@@ -277,7 +277,7 @@ fn cp_spans(s: &Shared<Job>, at: (usize, usize)) -> Result<fb_mcscf::df_hessian:
         &s.dims,
         (s.dims.n_ao, w.n_core, w.n_act),
         &(s.alpha.clone(), s.beta.clone()),
-        (&s.extra.weights, false),
+        (&s.extra.weights, false, CpRun::Terms),
         (stack_columns(n_atom), (n_atom, n_atom), n_atom),
     )
 }

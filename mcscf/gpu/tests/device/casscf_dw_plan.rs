@@ -81,9 +81,9 @@ use fb_mcscf::df_cubic::{
     k3_averaged, k3_least, mixture, response_least,
 };
 use fb_mcscf::df_hessian::{
-    BodyInputs, BodyOut, BodySpans, CpInputs, CpOutput, CpStacks, CpTenants, CpZ, DYNAMIC_TERMS,
-    FIELD_TERMS, FirstDerivatives, HessianStacks, ResponseZ, body, cp_columns, cp_layout,
-    cp_response_with, path_hessian, root_path, stack_columns, total,
+    BodyInputs, BodyOut, BodySpans, CpInputs, CpOutput, CpRun, CpStacks, CpTenants, CpZ,
+    DYNAMIC_TERMS, FIELD_TERMS, FirstDerivatives, HessianStacks, ResponseZ, body, cp_columns,
+    cp_layout, cp_response_with, path_hessian, root_path, stack_columns, total,
 };
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::fock::{self, Matrices};
@@ -1052,17 +1052,17 @@ impl Step<Run> for CpS {
         on.bytes(EriS, device, pinned);
     }
 
-    /// Every CP column in one batch, every atom in one run, the block
-    /// solve's Woodbury path laid out.
+    /// Every CP column in one batch, every atom in one run, Woodbury's path.
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Cp> {
         let n_atom = s.n_atom();
         let (nx, n3, r) = (stack_columns(n_atom), 3 * n_atom, s.roots());
+        let run = [CpRun::Terms, CpRun::Columns][usize::from(s.columns_only)];
         let spans = cp_layout(
             (&mut Layout::new(), &mut Layout::new()),
             &s.dims,
             s.orbitals,
             &s.sets,
-            (&s.weights, true),
+            (&s.weights, true, run),
             (nx, (n_atom, n_atom), n_atom),
         )?;
         budget.scratch(0, Kind::Device, spans.device.bytes());
@@ -1231,7 +1231,7 @@ impl Step<Run> for ZxS {
             &s.dims,
             s.orbitals,
             &s.sets,
-            (&s.weights, dynamic),
+            (&s.weights, dynamic, CpRun::Terms),
             (n3, (n_atom, n_atom), n_atom),
         )?;
         budget.scratch(0, Kind::Device, spans.device.bytes());
@@ -1575,7 +1575,7 @@ impl<const S: usize, const RUN: usize> Step<Run> for RootPathS<S, RUN> {
             &s.dims,
             s.orbitals,
             &s.sets,
-            (&s.weights, false),
+            (&s.weights, false, CpRun::Terms),
             (2 * n3, (n_atom, n_atom), n_atom),
         )?;
         budget.scratch(0, Kind::Device, spans.device.bytes());

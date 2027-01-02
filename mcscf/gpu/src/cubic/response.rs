@@ -9,7 +9,7 @@
 //! b^x the Hessian's `L_xλ + L_λλ λ^x` as a covector, before its pairing
 //! with λ^y ([`crate::df_hessian::Sa`]'s three terms): L_xλ by
 //! [`crate::sa_terms::Tenants::lxl`] over root I's own right-hand sides,
-//! `∇²E_I λ^x` by [`crate::df_hessian::Sa::root_hessian`] at root I's
+//! `∇²E_I λ^x` by [`crate::df_hessian::ColumnBlock::root_hessian`] at root I's
 //! RDMs and Fock, and `T(·, λ^x, z)` by
 //! [`crate::third_derivative::ThirdDerivative::apply`]; then z^x by
 //! [`crate::zvector::BlockTenants::solve`] at the average's weights, as

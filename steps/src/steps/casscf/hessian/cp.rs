@@ -4,23 +4,23 @@
 
 use fb_core_gpu::budget::Layout;
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager, PassSize};
-use fb_mcscf::df_hessian::cp_layout;
+use fb_mcscf::df_hessian::{CpRun, cp_layout};
 
-use super::stack_columns;
 use super::tenants::{atoms, layout_weights, own};
+use super::{beside_qd, stack_columns};
 use crate::bus::{Dims, Shared};
 use crate::steps::casscf::gradient::space_of;
 use crate::steps::eri::EriStep;
 use crate::steps::selection::Space;
 
-/// The CP columns a batch of the block solve takes: the widest, from one
-/// to the stacks' [`stack_columns`], whose `fb_mcscf::df_hessian::CpTenants` are within `[eri] mem_per_gpu`
-/// (unset, the manager's default), device and pinned, as the
-/// derivative's runs are ([`atoms`]), and whose block's J/K call
-/// ([`block_pass_least`]) the same limit holds in the ERI buffer; 1 when
-/// none is, the least, which the device cap then accepts or refuses. None
-/// before setup's refusals of the space or the weights.
-pub(crate) fn cp_columns(shared: &Shared) -> Option<usize> {
+/// The CP columns a batch of the block solve takes: the widest, from one to
+/// the stacks' [`stack_columns`], whose `fb_mcscf::df_hessian::CpTenants`
+/// for `run` are within `[eri] mem_per_gpu` (unset, the manager's default),
+/// device and pinned, as the derivative's runs are ([`atoms`]), and whose
+/// block's J/K call ([`block_pass_least`]) the same limit holds in the ERI
+/// buffer; 1 when none is, the least, which the device cap then accepts or
+/// refuses. None before setup's refusals of the space or the weights.
+pub(crate) fn cp_columns(shared: &Shared, run: CpRun) -> Option<usize> {
     let (space, sets) = space_of(shared).ok()?;
     let (weights, dynamic) = layout_weights(shared).ok()?;
     let dims = &shared.dims;
@@ -38,7 +38,7 @@ pub(crate) fn cp_columns(shared: &Shared) -> Option<usize> {
             &dims.eri,
             orbitals,
             &sets,
-            (&weights, dynamic),
+            (&weights, dynamic, run),
             (k, (most, own), dims.n_atom),
         )
         .map_or((usize::MAX, usize::MAX), |t| {
@@ -46,6 +46,16 @@ pub(crate) fn cp_columns(shared: &Shared) -> Option<usize> {
         })
     };
     Some(fb_core_gpu::budget::widest(&widths, (limit, limit), bytes).unwrap_or(1))
+}
+
+/// What `casscf_hessian_response` lays its scratch out for: beside a QD
+/// `[nevpt2]` ([`beside_qd`]) the CP columns alone.
+pub(super) fn cp_run(shared: &Shared) -> CpRun {
+    if beside_qd(&shared.config) {
+        CpRun::Columns
+    } else {
+        CpRun::Terms
+    }
 }
 
 /// The `(device, pinned)` bytes of the ERI buffer a product of H̃ over a

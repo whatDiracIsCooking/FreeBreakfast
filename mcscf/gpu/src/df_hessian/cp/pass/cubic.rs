@@ -5,9 +5,9 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::flow::Held;
 
 use super::super::super::sa::{OperatorTerms, RootColumns};
-use super::super::super::{Mix, Sa, g_lambda};
+use super::super::super::{ColumnBlock, Mix, Sa, g_lambda};
 use super::super::{CpOutput, CpZ, Cubic};
-use super::{CpAt, CubicRoot, Extents, First, Swept, Turn, operator_at};
+use super::{CpAt, CubicRoot, Extents, Swept, Turn, operator_at};
 use crate::derivative::Point;
 use crate::dynamic_hessian::{moved_weights, right_hand_side};
 use crate::dynamic_weights::DynamicWeights;
@@ -43,6 +43,7 @@ pub(super) fn cubic_root(
     let x = at.x;
     let CubicRoot {
         cubic,
+        block,
         sa,
         mix,
         first,
@@ -64,14 +65,14 @@ pub(super) fn cubic_root(
         (Some(mix), Some(beta)) if swept => {
             let on = Swept {
                 cubic: &mut *cubic,
-                sa: &mut *sa,
+                block: &mut *block,
                 mix,
                 along,
                 beta,
             };
             swept_root(at, held, &mut relaxed, on, z, out, turn)?;
         }
-        _ => sa.root_hessian(
+        _ => block.root_hessian(
             held,
             &mut relaxed,
             &RootColumns {
@@ -87,7 +88,8 @@ pub(super) fn cubic_root(
     drop(relaxed);
     // The operator's terms once, on the first pass.
     if turn.pass == 0 {
-        cubic_operator(at, held, sa, z, &lambda, first, &mut cubic.b)?;
+        first(sa.first_derivatives());
+        cubic_operator(at, held, block, sa, z, &lambda, &mut cubic.b)?;
     }
     // Eq. bphi at an equal pair holding root I, from F^I, ppaa, papa
     // and the roots at the average's weights, which name the pairs.
@@ -134,7 +136,7 @@ fn swept_root(
     let (weights, one_hot, corrections) = (at.x.weights, at.x.one_hot, at.x.corrections);
     let Swept {
         cubic,
-        sa,
+        block,
         mix,
         along,
         beta,
@@ -150,7 +152,7 @@ fn swept_root(
     let s = turn.pass;
     // A_s over Λ and z: z·H_s·λ^x, the row of z, into D_x a_s.
     let (both, product) = mix.split();
-    sa.root_hessian(
+    block.root_hessian(
         held,
         relaxed,
         &RootColumns {
@@ -186,7 +188,7 @@ fn swept_root(
         (count, dim * r),
         nx,
     );
-    sa.root_hessian(
+    block.root_hessian(
         held,
         relaxed,
         &RootColumns {
@@ -263,10 +265,10 @@ fn weight_gradients(
 fn cubic_operator(
     at: &CpAt<'_>,
     held: &mut Held<'_>,
+    block: &mut ColumnBlock<'_>,
     sa: &mut Sa<'_>,
     z: &CpZ<'_>,
     lambda: &Columns<'_>,
-    first: &mut First<'_>,
     b: &mut [&mut [f64]; 3],
 ) -> Status {
     let Extents {
@@ -287,8 +289,8 @@ fn cubic_operator(
         theta: &theta[..n3 * rotating_pairs(named).filter(|&p| p).count()],
         weights: named,
     };
-    first(sa.first_derivatives());
     sa.operator_terms(
+        block,
         &operator_at(at, z, at.x.weights, Rotations::Unequal, lambda, &rhs),
         held,
         OperatorTerms {

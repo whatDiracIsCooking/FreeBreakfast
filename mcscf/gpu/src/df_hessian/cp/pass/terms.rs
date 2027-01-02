@@ -63,11 +63,11 @@ pub(super) fn root_terms(
     }
 
     let [rhs_orbital, rhs_ci, _] = x.stacks.rhs;
-    let Some(sa) = &mut t.sa else {
+    if at.e.r == 1 {
         let _response = scope!("response");
         one_root(out, rhs_orbital, rhs_ci, count, dim, n3);
         return Ok(());
-    };
+    }
 
     // A state average's root: L_xλ Λ and Λᵀ T(·, Λ, z) over the operator
     // at casscf_response's z.
@@ -77,13 +77,14 @@ pub(super) fn root_terms(
              casscf_response's z, which the plan does not hold",
         )
     })?;
+    let (block, sa) = t.root.terms()?;
     let on = RootPass {
-        sa: &mut *sa,
+        block,
         mix: &mut t.mix,
         squares: &mut t.squares,
         share: None,
     };
-    average_terms(at, held, on, z, &mut *asked.first, out)?;
+    average_terms(at, held, on, sa, z, &mut *asked.first, out)?;
     // The eliminated pairs' term ("Root rotations"), root I's read out,
     // from F^I, ppaa, papa and the roots at the average's weights, which
     // name the pairs; zero when none holding I is equal; the field's too.
@@ -125,6 +126,7 @@ fn average_terms(
     at: &CpAt<'_>,
     held: &mut Held<'_>,
     on: RootPass<'_, '_, '_>,
+    sa: &mut Sa<'_>,
     z: &CpZ<'_>,
     first: &mut First<'_>,
     out: &mut CpOutput<'_>,
@@ -140,7 +142,10 @@ fn average_terms(
     } = at.e;
     let (weights, one_hot) = (at.x.weights, at.x.one_hot);
     let RootPass {
-        sa, mix, squares, ..
+        block,
+        mix,
+        squares,
+        ..
     } = on;
     // The root's own right-hand sides, with dynamic weights the mix v's
     // over every pair, which the converged weights name as they do Λ's.
@@ -169,6 +174,7 @@ fn average_terms(
     };
     first(sa.first_derivatives());
     sa.operator_terms(
+        block,
         &operator_at(at, z, weights, Rotations::Unequal, &columns, &rhs),
         held,
         OperatorTerms { lxl, third, lxf },

@@ -38,13 +38,13 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Layout, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
 use fb_integrals::df_eri::EriManager;
-use fb_mcscf::df_hessian::{DYNAMIC_TERMS, cp_layout};
+use fb_mcscf::df_hessian::{CpRun, DYNAMIC_TERMS, cp_layout};
 use fb_mcscf::hessian_response::RESPONSE_TERMS;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::sa_terms;
 use fb_mcscf::zvector::rotating_pairs;
 
-use super::cp::{block_pass_least, cp_columns};
+use super::cp::{block_pass_least, cp_columns, cp_run};
 pub use super::files::CasscfHessianResponseOutput;
 use super::files::FIELD_TERMS;
 use super::hessian_files::response_files;
@@ -97,7 +97,8 @@ impl Step<MainBus> for CasscfHessianResponseStep {
     /// pass over the occupied orbitals of two densities a column of the
     /// batch (the `cp` module's `block_pass_least`), H̃'s product a pass a block; at
     /// a state average's root also [`sa_terms::least`], the operator's
-    /// transform and the derivative integrals' walk. Under
+    /// transform and the derivative integrals' walk, which beside a QD
+    /// `[nevpt2]` no call of this step runs. Under
     /// [`CouplingPairs`] each pair's kept multipliers of
     /// `nevpt2_eigenvector_response`.
     fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
@@ -113,9 +114,10 @@ impl Step<MainBus> for CasscfHessianResponseStep {
         };
         let (eri, d) = (shared.options::<EriStep>(), &shared.dims.eri);
         let integrals = EriManager::active_space_least(d, (d.n_ao, space.n_act), eri.ring);
-        let columns = cp_columns(shared).unwrap_or(1);
+        let run = cp_run(shared);
+        let columns = cp_columns(shared, run).unwrap_or(1);
         let pass = block_pass_least(&shared.dims, &space, columns, eri.ring);
-        let terms = if shared.options::<CasscfStep>().nroots > 1 {
+        let terms = if shared.options::<CasscfStep>().nroots > 1 && run == CpRun::Terms {
             sa_terms::least(d, aux, d.n_ao)
         } else {
             (0, 0)
@@ -131,7 +133,9 @@ impl Step<MainBus> for CasscfHessianResponseStep {
     /// with dynamic weights), with dynamic weights each root's g_s·λ^x, under
     /// [`CouplingPairs`] each pair's z·H_r·λ^x and the state's, and the
     /// reports on the heap. Its scratch on gpu0 (the `cp` module's
-    /// layout at its batch of columns, a state average's root's past it,
+    /// layout at its batch of columns, past it a state average's root's, or
+    /// beside a QD `[nevpt2]` with dynamic weights the one block its one-hot
+    /// products go through,
     /// under [`CouplingPairs`] the mix's again at the pairs' columns),
     /// the files' staging, the manager's lock and every GPU's.
     ///
@@ -141,7 +145,8 @@ impl Step<MainBus> for CasscfHessianResponseStep {
     /// `InvalidConfig` with no `[eri]`, `[casscf]`'s refusals and a root
     /// past the last. At a state average, `Unsupported`:
     /// [`sa_terms::fits`]' (a basis past the derivative kernels and a set
-    /// `[eri] mem_per_gpu` under a call's least, naming the key), and
+    /// `[eri] mem_per_gpu` under a call's least, naming the key; beside a QD
+    /// `[nevpt2]` `DfHessian<Casscf>`'s and `nevpt2_hessian_response`'s), and
     /// [`CouplingPairs`] beside no QD `[nevpt2]` or at fixed weights.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CasscfHessianResponseOutput> {
         files::check_gauge::<Self>(&shared.config)?;
@@ -157,11 +162,12 @@ impl Step<MainBus> for CasscfHessianResponseStep {
             )));
         }
         let dims = &shared.dims;
-        if r > 1 {
+        let run = cp_run(shared);
+        if r > 1 && run == CpRun::Terms {
             let limit = shared.options::<EriStep>().mem_per_gpu;
             sa_terms::fits(&dims.eri, aux, dims.n_ao, limit)?;
         }
-        let columns = cp_columns(shared).unwrap_or(1);
+        let columns = cp_columns(shared, run).unwrap_or(1);
         let orbitals = (dims.n_ao, space.n_core, space.n_act);
         let most = atoms(shared);
         let at = (columns, (most, own(shared, most)), dims.n_atom);
@@ -183,7 +189,7 @@ impl Step<MainBus> for CasscfHessianResponseStep {
             &dims.eri,
             orbitals,
             &sets,
-            (&weights, dynamic),
+            (&weights, dynamic, run),
             at,
         )?
         .with_pair_columns(pairs);

@@ -19,7 +19,8 @@
 //! block ([`Sa::split`], [`Sa::rotation_field`]), the five terms at y =
 //! F_c ([`FIELD_TERMS`]), three read out of the terms over every column,
 //! summed into the field block (`docs/casscf_hessian.md`, "The dipole
-//! derivative"). The tenants' layout is [`SaSpans::new`].
+//! derivative"). The tenants' layouts are [`ColumnBlockSpans::new`] and
+//! [`SaSpans::new`].
 
 use fb_basis::BasisSet;
 use fb_ci::sigma::SigmaSpans;
@@ -58,19 +59,18 @@ pub const FIELD_TERMS: [&str; 5] = [
 ///
 /// In order: the derivative integrals' walk ([`derivative::Spans`]), the
 /// operator at z ([`third_derivative::Spans`]) and L_xλ's
-/// ([`sa_terms::Spans`]), the walk in L_xλ's runs, the one walk it makes, at
-/// most the derivative's atoms, and the eliminated pairs'
-/// ([`root_rotation::Spans`]); on gpu0 M¹, z and two blocks of `k` columns
-/// of the operator's layout, the columns in and their covectors out; pinned,
-/// M¹'s, S^x's, h^x's and V^x's host ends (every coordinate), z_o's and
-/// z_c's reads, z in the operator's layout, a block's host end and L_xλ, a
-/// column a coordinate, and the eliminated pairs' ℋ (`nroots²` a column, the
-/// field's three past the coordinates') and θ^x (`nroots²` a coordinate) and
-/// every root's term (`(3 n_atom)²` a root, after it the field's `3 n_atom ×
-/// 3` in its room); h^F's and the field's terms': L_λF, three columns of the
-/// operator's layout, and the field's terms' host ends past the
-/// coordinates', λ^x · ∇²E_I λ^y, `n_x²`, then L_xλ λ^y and λ^x · T(·, λ^y,
-/// z), `3 n_atom × n_x` each.
+/// ([`sa_terms::Spans`]), the walk in L_xλ's runs, the one walk it makes,
+/// at most the derivative's atoms, and the eliminated pairs'
+/// ([`root_rotation::Spans`]); on gpu0 M¹ and z; pinned, M¹'s, S^x's, h^x's
+/// and V^x's host ends (every coordinate), z_o's and z_c's reads, z in the
+/// operator's layout and L_xλ, a column a coordinate, and the eliminated
+/// pairs' ℋ (`nroots²` a column, the field's three past the coordinates')
+/// and θ^x (`nroots²` a coordinate) and every root's term (`(3 n_atom)²` a
+/// root, after it the field's `3 n_atom × 3` in its room); h^F's and the
+/// field's terms': L_λF, three columns of the operator's layout, and the
+/// field's terms' host ends past the coordinates', λ^x · ∇²E_I λ^y, `n_x²`,
+/// then L_xλ λ^y and λ^x · T(·, λ^y, z), `3 n_atom × n_x` each. The block
+/// of columns its products go through is beside it ([`ColumnBlockSpans`]).
 pub struct SaSpans {
     walk: derivative::Spans,
     op: third_derivative::Spans,
@@ -78,8 +78,6 @@ pub struct SaSpans {
     rotation: root_rotation::Spans,
     m1: Span<f64>,
     z: Span<f64>,
-    v: Span<f64>,
-    y: Span<f64>,
     h_m1: Span<f64>,
     h_sx: Span<f64>,
     h_hx: Span<f64>,
@@ -87,7 +85,6 @@ pub struct SaSpans {
     h_z_o: Span<f64>,
     h_z_c: Span<f64>,
     h_z: Span<f64>,
-    h_io: Span<f64>,
     h_lxl: Span<f64>,
     h_coupling: Span<f64>,
     h_theta: Span<f64>,
@@ -106,8 +103,6 @@ pub struct Sa<'a> {
     pub(crate) rotation: root_rotation::Tenants<'a>,
     m1: DeviceScratch<'a, f64>,
     z: DeviceScratch<'a, f64>,
-    v: DeviceScratch<'a, f64>,
-    y: DeviceScratch<'a, f64>,
     h_m1: Option<PinnedScratch<'a, f64>>,
     h_sx: PinnedScratch<'a, f64>,
     h_hx: PinnedScratch<'a, f64>,
@@ -115,7 +110,6 @@ pub struct Sa<'a> {
     h_z_o: Option<PinnedScratch<'a, f64>>,
     h_z_c: Option<PinnedScratch<'a, f64>>,
     h_z: Option<PinnedScratch<'a, f64>>,
-    h_io: Option<PinnedScratch<'a, f64>>,
     h_lxl: PinnedScratch<'a, f64>,
     h_coupling: PinnedScratch<'a, f64>,
     h_theta: PinnedScratch<'a, f64>,
@@ -136,8 +130,6 @@ pub struct SaShape<'a> {
     pub dim: usize,
     /// The average's weights.
     pub weights: &'a [f64],
-    /// The CP columns a block.
-    pub k: usize,
     /// The most atoms a run of the walk takes.
     pub most: usize,
     /// The most atoms a run of L_xλ's takes.
@@ -169,7 +161,6 @@ impl SaSpans {
             orbitals,
             dim,
             weights,
-            k,
             most,
             own,
             n_atom,
@@ -204,8 +195,6 @@ impl SaSpans {
             rotation,
             m1: device.span(3 * q * q),
             z: device.span(size),
-            v: device.span(k * size),
-            y: device.span(k * size),
             h_m1: pinned.span(3 * q * q),
             h_sx: pinned.span(n3 * n * n),
             h_hx: pinned.span(n3 * n * n),
@@ -213,7 +202,6 @@ impl SaSpans {
             h_z_o: pinned.span(count),
             h_z_c: pinned.span(dim * roots),
             h_z: pinned.span(size),
-            h_io: pinned.span(k * size),
             h_lxl: pinned.span(n3 * size),
             h_coupling: pinned.span(nx * roots * roots),
             h_theta: pinned.span(n3 * roots * roots),
@@ -241,8 +229,6 @@ impl SaSpans {
             rotation: self.rotation.carve(scratch),
             m1: dev(self.m1),
             z: dev(self.z),
-            v: dev(self.v),
-            y: dev(self.y),
             h_m1: Some(pin(self.h_m1)),
             h_sx: pin(self.h_sx),
             h_hx: pin(self.h_hx),
@@ -250,7 +236,6 @@ impl SaSpans {
             h_z_o: Some(pin(self.h_z_o)),
             h_z_c: Some(pin(self.h_z_c)),
             h_z: Some(pin(self.h_z)),
-            h_io: Some(pin(self.h_io)),
             h_lxl: pin(self.h_lxl),
             h_coupling: pin(self.h_coupling),
             h_theta: pin(self.h_theta),
@@ -316,7 +301,7 @@ pub struct OperatorTerms<'a> {
 }
 
 /// The columns a root's parameter Hessian is taken over
-/// ([`Sa::root_hessian`]) and the weights that scale its rows.
+/// ([`ColumnBlock::root_hessian`]) and the weights that scale its rows.
 pub struct RootColumns<'a> {
     /// Λ's columns.
     pub lambda: &'a Columns<'a>,
@@ -348,15 +333,52 @@ pub struct RotationAt<'a, 'p> {
     pub lambda_orbital: &'a [f64],
 }
 
-/// The block of columns the operator is applied to: its two device ends
-/// and the host end's home.
-struct Block<'b, 'a> {
-    v: &'b mut DeviceScratch<'a, f64>,
-    y: &'b mut DeviceScratch<'a, f64>,
-    h_io: &'b mut Option<PinnedScratch<'a, f64>>,
+/// Holds the layout of a block of `k` columns of the operator's layout.
+///
+/// On gpu0 the columns in and their covectors out, pinned their host end:
+/// what a root's products go through ([`ColumnBlock::root_hessian`],
+/// [`Sa::operator_terms`]), the one-hot product of dynamic weights' CP
+/// columns among them, which reads nothing of [`SaSpans`].
+pub struct ColumnBlockSpans {
+    v: Span<f64>,
+    y: Span<f64>,
+    h_io: Span<f64>,
 }
 
-impl Sa<'_> {
+/// [`ColumnBlockSpans`] carved, the host end home between reads.
+pub struct ColumnBlock<'a> {
+    v: DeviceScratch<'a, f64>,
+    y: DeviceScratch<'a, f64>,
+    h_io: Option<PinnedScratch<'a, f64>>,
+}
+
+impl ColumnBlockSpans {
+    /// The tenants appended to `device` and `pinned`, for `k` columns of
+    /// `size` parameters, the packed pairs, the CI rows and the rotating
+    /// pairs.
+    pub fn new(device: &mut Layout, pinned: &mut Layout, k: usize, size: usize) -> Self {
+        Self {
+            v: device.span(k * size),
+            y: device.span(k * size),
+            h_io: pinned.span(k * size),
+        }
+    }
+
+    /// The tenants carved from `scratch` on gpu0, once for the body.
+    ///
+    /// # Panics
+    /// If a span meets a tenant already carved from `scratch`: the layout
+    /// is carved twice in one body.
+    pub fn carve<'a>(self, scratch: &'a Lease<'_>) -> ColumnBlock<'a> {
+        ColumnBlock {
+            v: scratch.device(GPU0, self.v),
+            y: scratch.device(GPU0, self.y),
+            h_io: Some(scratch.pinned(GPU0, self.h_io)),
+        }
+    }
+}
+
+impl ColumnBlock<'_> {
     /// Root I's Λᵀ ∇²E_I Λ into `into` (`(x, y)` at `x 3 n_atom + y`):
     /// `relaxed`, H at root I's RDMs and Fock and H̃ at the average's
     /// weights moved to the one-hot ones, its coupled product over `at`'s
@@ -466,26 +488,27 @@ impl Sa<'_> {
         }
         Ok(())
     }
+}
 
+impl Sa<'_> {
     /// The operator's two terms (the module doc's) into `into`'s `lxl` and
     /// `third` (x over the `3 n_atom` coordinates and y over Λ's `n_x`
-    /// columns, the field's three last), and λ^xᵀ L_λF into its `lxf`:
-    /// S^x, h^x and M¹ as the step filled them
-    /// ([`Sa::first_derivatives`]), z from `casscf_response`'s z_o and z_c
-    /// on gpu0 and every pair's Θ in the operator's layout,
-    /// [`ThirdDerivative::with_rotations`] there at `at`'s C, h, sets and
-    /// roots at its weights, Θ at its rotations' pairs (Λ's), Λᵀ T(·, Λ, z)
-    /// by [`ThirdDerivative::apply`] in batches of `k` columns, then L_xλ
-    /// by [`sa_terms::Tenants::lxl`] over the same operator with `rhs`,
-    /// root I's one-hot stacks (their coordinates' columns), and L_xλ Λ;
-    /// then h^F at C on gpu0, its dipole integrals the basis's about the
-    /// origin on the pool, and [`sa_terms::Tenants::lxf`] over the same
-    /// operator with `rhs`' field columns, then λ^x · L_λF. With
-    /// `covectors` the two terms' covectors before their pairing,
-    /// `T(·, λ^y, z)` at column y and L_xλ at column x, the energy's rows,
-    /// are added to its three stacks (as [`Sa::root_hessian`]'s) in place
-    /// of `into`'s three, which are not written, and no field term is
-    /// taken.
+    /// columns, the field's three last), and λ^xᵀ L_λF into its `lxf`: S^x,
+    /// h^x and M¹ as the step filled them ([`Sa::first_derivatives`]), z
+    /// from `casscf_response`'s z_o and z_c on gpu0 and every pair's Θ in
+    /// the operator's layout, [`ThirdDerivative::with_rotations`] there at
+    /// `at`'s C, h, sets and roots at its weights, Θ at its rotations'
+    /// pairs (Λ's), Λᵀ T(·, Λ, z) by [`ThirdDerivative::apply`] through
+    /// `block` in batches of `k` columns, then L_xλ by
+    /// [`sa_terms::Tenants::lxl`] over the same operator with `rhs`, root
+    /// I's one-hot stacks (their coordinates' columns), and L_xλ Λ; then
+    /// h^F at C on gpu0, its dipole integrals the basis's about the origin
+    /// on the pool, and [`sa_terms::Tenants::lxf`] over the same operator
+    /// with `rhs`' field columns, then λ^x · L_λF. With `covectors` the two
+    /// terms' covectors before their pairing, `T(·, λ^y, z)` at column y
+    /// and L_xλ at column x, the energy's rows, are added to its three
+    /// stacks (as [`ColumnBlock::root_hessian`]'s) in place of `into`'s
+    /// three, which are not written, and no field term is taken.
     ///
     /// # Errors
     /// The parts' and a read's.
@@ -494,6 +517,7 @@ impl Sa<'_> {
     /// If an earlier call failed partway, which took a host end with it.
     pub fn operator_terms(
         &mut self,
+        block: &mut ColumnBlock<'_>,
         at: &OperatorAt<'_>,
         held: &mut Held<'_>,
         into: OperatorTerms<'_>,
@@ -527,11 +551,6 @@ impl Sa<'_> {
             &mut self.op,
             at.rotations,
         )?;
-        let block = Block {
-            v: &mut self.v,
-            y: &mut self.y,
-            h_io: &mut self.h_io,
-        };
         third_term(&mut op, held, at, block, third, covectors.as_deref_mut())?;
         drop(terms);
 
@@ -781,7 +800,7 @@ fn third_term(
     op: &mut ThirdDerivative<'_, '_>,
     held: &mut Held<'_>,
     at: &OperatorAt<'_>,
-    block: Block<'_, '_>,
+    block: &mut ColumnBlock<'_>,
     third: &mut [f64],
     mut covectors: Option<&mut [&mut [f64]; 3]>,
 ) -> Status {
@@ -795,15 +814,15 @@ fn third_term(
             lambda.pack(x, &mut io[j * size..(j + 1) * size]);
         }
         let on = held.gpu(GPU0).stream();
-        io = turn_read!(on.upload(&mut part_mut(block.v, 0, kk * size), io)?)?;
+        io = turn_read!(on.upload(&mut part_mut(&mut block.v, 0, kk * size), io)?)?;
         op.apply(
             held,
             kk,
-            &part(&*block.v, 0, kk * size),
-            &mut part_mut(block.y, 0, kk * size),
+            &part(&block.v, 0, kk * size),
+            &mut part_mut(&mut block.y, 0, kk * size),
         )?;
         let on = held.gpu(GPU0).stream();
-        io = turn_read!(on.download(io, &part(&*block.y, 0, kk * size))?)?;
+        io = turn_read!(on.download(io, &part(&block.y, 0, kk * size))?)?;
         for (j, y) in (first..first + kk).enumerate() {
             let column = &io[j * size..(j + 1) * size];
             if let Some(to) = covectors.as_deref_mut() {
@@ -814,7 +833,7 @@ fn third_term(
                 third[x * nx + y] = lambda.dot(x, column);
             }
         }
-        *block.h_io = Some(io);
+        block.h_io = Some(io);
     }
     Ok(())
 }

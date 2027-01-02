@@ -45,13 +45,14 @@ use crate::zvector::rotating_pairs;
 /// With `x.one_hot` the root's one-hot weights e_s and `x.stacks.root_rhs`
 /// its own right-hand sides G_s^x from `df_hessian` at e_s, its Θ stack
 /// sized for every pair ([`BodyOut`]'s); no CP column is solved, so `t` is
-/// [`cp_layout`] at the average's weights, fixed, in a batch of every column
-/// of `y`. Into `[g, lxl, third, square]`: G_s^x·Y_j, `3 n_atom × n_y` at `x
-/// n_y + j`, n_y Y's columns; L_xλ Λ at z, (G_s^x + z·A_s^x)·λ^y, and λ^x ·
-/// T_s(·, λ^y, z), each `3 n_atom` squared at `x 3 n_atom + y`; and Yᵀ ∇²E_s
-/// Y, `n_y` squared.
+/// [`cp_layout`] for [`CpRun::Terms`] at the average's weights, fixed, in a
+/// batch of every column of `y`. Into `[g, lxl, third, square]`: G_s^x·Y_j,
+/// `3 n_atom × n_y` at `x n_y + j`, n_y Y's columns; L_xλ Λ at z, (G_s^x +
+/// z·A_s^x)·λ^y, and λ^x · T_s(·, λ^y, z), each `3 n_atom` squared at `x 3
+/// n_atom + y`; and Yᵀ ∇²E_s Y, `n_y` squared.
 ///
 /// [`cp_layout`]: super::cp_layout
+/// [`CpRun::Terms`]: super::CpRun::Terms
 /// [`BodyOut`]: super::BodyOut
 ///
 /// # Errors

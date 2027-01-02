@@ -12,8 +12,10 @@ use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch};
 
 use super::super::sa::{OperatorAt, OperatorTerms, RootColumns};
-use super::super::{GPU0, Mix, Sa, WoodburySpans, g_lambda, matrices};
-use super::{CpInputs, CpOutput, CpTenants, CpZ, Cubic, Further, Mode, Path, Share};
+use super::super::{ColumnBlock, GPU0, Mix, Sa, WoodburySpans, g_lambda, matrices};
+use super::{
+    CpInputs, CpOutput, CpTenants, CpZ, Cubic, Further, Mode, Path, RootTenants, Share, unlaid,
+};
 #[cfg(doc)]
 use super::{cp_columns, cp_pair_columns, cp_response_with};
 use crate::derivative::Point;
@@ -140,8 +142,9 @@ struct PointTenants<'l> {
     store: DeviceScratch<'l, f64>,
     blocking: Blocking<'l>,
     responding: Responding<'l>,
-    sa: Option<Sa<'l>>,
-    /// The terms over every column of Λ, the field's last (`sa_field`).
+    root: RootTenants<ColumnBlock<'l>, Sa<'l>>,
+    /// The terms over every column of Λ, the field's last (`sa_field`);
+    /// none for the columns alone.
     squares: Option<PinnedScratch<'l, f64>>,
     block: BlockTenants<'l>,
     mix: Option<Mix<'l>>,
@@ -220,7 +223,7 @@ impl<'t> Turn<'t> {
 /// The tenants a state average's root's pass and terms run on, with the
 /// caller's share.
 struct RootPass<'c, 'l, 's> {
-    sa: &'c mut Sa<'l>,
+    block: &'c mut ColumnBlock<'l>,
     mix: &'c mut Option<Mix<'l>>,
     squares: &'c mut Option<PinnedScratch<'l, f64>>,
     share: Option<&'c mut Share<'s>>,
@@ -229,6 +232,7 @@ struct RootPass<'c, 'l, 's> {
 /// What the cubic's root pass writes and runs on.
 struct CubicRoot<'c, 'l, 's> {
     cubic: &'c mut Cubic<'s>,
+    block: &'c mut ColumnBlock<'l>,
     sa: &'c mut Sa<'l>,
     mix: &'c mut Option<Mix<'l>>,
     first: &'c mut First<'c>,
@@ -239,7 +243,7 @@ struct CubicRoot<'c, 'l, 's> {
 /// the weight function `beta`.
 struct Swept<'c, 'l, 's> {
     cubic: &'c mut Cubic<'s>,
-    sa: &'c mut Sa<'l>,
+    block: &'c mut ColumnBlock<'l>,
     mix: &'c mut Mix<'l>,
     along: &'c mut Option<(Vec<f64>, Vec<f64>)>,
     beta: DynamicWeights,
@@ -256,8 +260,15 @@ fn carve<'l>(
     let strings = (t.strings).carve(held.gpu(GPU0).stream(), x.sets, scratch)?;
     let dev = |span| scratch.device(GPU0, span);
     let pin = |span| scratch.pinned(GPU0, span);
-    let mut sa = t.root.take().map(|spans| spans.carve(scratch));
-    let squares = sa.as_mut().and_then(|sa| sa.h_squares.take());
+    let (root, squares) = match t.root {
+        RootTenants::None => (RootTenants::None, None),
+        RootTenants::Block(block) => (RootTenants::Block(block.carve(scratch)), None),
+        RootTenants::Terms(block, sa) => {
+            let mut sa = sa.carve(scratch);
+            let squares = sa.h_squares.take();
+            (RootTenants::Terms(block.carve(scratch), sa), squares)
+        }
+    };
     let (mix, hots) = t.mix.take().map(|spans| spans.carve(scratch)).unzip();
     Ok(Carved {
         strings,
@@ -285,7 +296,7 @@ fn carve<'l>(
             store: dev(t.store),
             blocking: t.hessian.carve(scratch),
             responding: t.response.carve(scratch),
-            sa,
+            root,
             squares,
             block: t.block.carve(scratch),
             mix,
@@ -578,11 +589,14 @@ fn one_pass<'l>(
     )?
     .response_tolerance(response_tolerance_for(x.tolerance));
     if let Some(path) = asked.path.as_mut() {
-        path_terms(at, held, relaxed, t.sa.as_mut(), path, &mut *asked.first)?;
-    } else if let (Some(cubic), Some(sa), false) = (asked.cubic.as_mut(), t.sa.as_mut(), solving) {
+        let (block, sa) = t.root.terms()?;
+        path_terms(at, held, relaxed, block, sa, path, &mut *asked.first)?;
+    } else if let (Some(cubic), false) = (asked.cubic.as_mut(), solving) {
+        let (block, sa) = t.root.terms()?;
         let point = point_at(at, &matrices, &t.gamma, &t.gamma2);
         let on = CubicRoot {
             cubic,
+            block,
             sa,
             mix: &mut t.mix,
             first: &mut *asked.first,
@@ -601,9 +615,9 @@ fn one_pass<'l>(
         )?;
     } else if solving {
         hessian_solve(at, held, &mut relaxed, &mut t.block, &host[..count], out)?;
-    } else if let Some(sa) = &mut t.sa {
+    } else {
         let on = RootPass {
-            sa,
+            block: t.root.block()?,
             mix: &mut t.mix,
             squares: &mut t.squares,
             share: asked.share.as_deref_mut(),
@@ -622,7 +636,8 @@ fn path_terms(
     at: &CpAt<'_>,
     held: &mut Held<'_>,
     relaxed: RelaxedHessian<'_, '_>,
-    sa: Option<&mut Sa<'_>>,
+    block: &mut ColumnBlock<'_>,
+    sa: &mut Sa<'_>,
     path: &mut Path<'_>,
     first: &mut First<'_>,
 ) -> Status {
@@ -635,7 +650,7 @@ fn path_terms(
         ..
     } = at.e;
     let (weights, one_hot) = (at.x.weights, at.x.one_hot);
-    let (Some(sa), Some(z)) = (sa, at.x.z.as_ref()) else {
+    let Some(z) = at.x.z.as_ref() else {
         return Err(Error::config(
             "a root's path terms are a state average's, at casscf_response's z",
         ));
@@ -652,7 +667,7 @@ fn path_terms(
         weights,
         one_hot,
     };
-    sa.root_hessian(held, &mut relaxed, &named, square, None)?;
+    block.root_hessian(held, &mut relaxed, &named, square, None)?;
     drop(relaxed);
     // L_xλ Λ and Λᵀ T(·, Λ, z), the operator at the one-hot weights.
     let pairs = y_t.len() / n_y;
@@ -669,6 +684,7 @@ fn path_terms(
     };
     first(sa.first_derivatives());
     sa.operator_terms(
+        block,
         &operator_at(at, z, one_hot, Rotations::Every, &lambda, &rhs),
         held,
         OperatorTerms {
@@ -720,7 +736,8 @@ fn hessian_solve(
 }
 
 /// A root's pass of the Hessian: ∇²E_I over Λ at the pass's weights, or
-/// with a mix root s's over Λ and z, weighted into the mix's.
+/// with a mix root s's over Λ and z, weighted into the mix's where the
+/// terms are asked for.
 fn root_pass(
     at: &CpAt<'_>,
     held: &mut Held<'_>,
@@ -734,13 +751,12 @@ fn root_pass(
         dim,
         count,
         nx,
-        x2,
         k,
         ..
     } = at.e;
     let (weights, pass) = (at.x.weights, turn.pass);
     let RootPass {
-        sa,
+        block,
         mix,
         squares,
         share,
@@ -752,18 +768,17 @@ fn root_pass(
         &out.lambda_theta[..],
     );
     let columns = Columns::new(lambda, (count, dim * r), nx);
-    let into = match squares {
-        Some(squares) => &mut squares[..nx * nx],
-        None => &mut out.terms[x2..2 * x2],
-    };
+    let mut into = squares.as_mut().map(|squares| &mut squares[..nx * nx]);
     if let (Some(mix), Some(z)) = (mix, &at.x.z) {
         // Root s's ∇²E_s over Λ and z, weighted into the mix's.
         if pass == 1 {
-            into.fill(0.0);
+            if let Some(into) = &mut into {
+                into.fill(0.0);
+            }
             mix.fill(held, &columns, ((&z.z_o, &z.z_c), z.theta), at.further)?;
         }
         let (both, product) = mix.split();
-        sa.root_hessian(
+        block.root_hessian(
             held,
             &mut relaxed,
             &RootColumns {
@@ -777,7 +792,8 @@ fn root_pass(
         )?;
         mix.add(pass - 1, z.mix[pass - 1], into);
     } else {
-        sa.root_hessian(
+        let into = into.ok_or_else(|| unlaid("a root's own Hessian"))?;
+        block.root_hessian(
             held,
             &mut relaxed,
             &RootColumns {

@@ -18,7 +18,7 @@ use fb_integrals_host::one_electron_derivative::{
     kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
 };
 use fb_integrals_host::v_potential_en::{PointCharge, point_charges};
-use fb_mcscf::df_hessian::{BodySpans, cp_layout};
+use fb_mcscf::df_hessian::{BodySpans, CpRun, cp_layout};
 use fb_mcscf::solve::resolved;
 use fb_mcscf::{derivative, exy, hessian_explicit};
 
@@ -137,7 +137,8 @@ pub(crate) fn atoms(shared: &Shared) -> usize {
 /// whose `casscf_hessian_response` ([`cp_layout`]) at one CP column is
 /// within `[eri] mem_per_gpu`, `sa_terms`' `3 own n_aux n_mo²`, the
 /// largest of it, a 32-bit extent; 1 when none is. One root has no L_xλ,
-/// and takes `most`.
+/// and takes `most`; beside a QD `[nevpt2]` the step has none either, and
+/// its layout does not read `own`.
 pub(crate) fn own(shared: &Shared, most: usize) -> usize {
     let casscf = shared.options::<CasscfStep>();
     let (Ok((space, sets)), Ok((weights, dynamic))) = (space_of(shared), layout_weights(shared))
@@ -160,7 +161,7 @@ pub(crate) fn own(shared: &Shared, most: usize) -> usize {
             &dims.eri,
             orbitals,
             &sets,
-            (&weights, dynamic),
+            (&weights, dynamic, CpRun::Terms),
             (1, (most, own), dims.n_atom),
         )
         .map_or((usize::MAX, usize::MAX), |t| {
