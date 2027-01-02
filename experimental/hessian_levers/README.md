@@ -10,8 +10,9 @@ RX 9060 XT (16 GiB), its "today" too. The two cards' seconds share no table.
 
 | Page | Issue | Binary | What |
 |---|---|---|---|
+| **[`verdict.md`](verdict.md)** | #7863 | none | **Read this first**: each lever ported or not, L-RSB's bytes and time against finite differences, and the ports in order |
 | This file, "The harness" | #7853 | `reference` | A converged reference of each method handed to a prototype, and a number of each run reproduced from it |
-| [`baseline.md`](baseline.md) (#7906's, to come) | #7906 | `fbf` alone | Today's bytes, counts and seconds of the five Hessians |
+| [`baseline.md`](baseline.md) | #7906 | `fbf` alone | Today's bytes, counts and seconds of the five Hessians |
 | [`phi_batched.md`](phi_batched.md) | #7854 | `phi_batched` | NEVPT2's z^c term Φ differentiated in batches of aux rows |
 | [`directions.md`](directions.md) | #7855 | `directions` | The NEVPT2 Hessian's product a batch of directions at a time, with no stored derivative of B |
 | [`directions_qd.md`](directions_qd.md) | #7908 | `directions_qd` | The same at a QD state average, and L-RSB's predicted time and bytes |
@@ -32,12 +33,9 @@ RX 9060 XT (16 GiB), its "today" too. The two cards' seconds share no table.
 - Write `src/bin/<name>.rs`, or `src/bin/<name>/main.rs` with its modules
   beside it. Cargo finds it: `Cargo.toml` has no `[[bin]]`, and
   `src/lib.rs` names no prototype.
-- Write `<name>.md`, and edit your own row above alone: link the page and
-  drop "(to come)". The names above are suggestions.
-- `Cargo.toml` already declares every crate the nine issues read, and
+- Write `<name>.md`, and add your own row above alone.
+- `Cargo.toml` declares every crate the prototypes read so far, and
   `Cargo.lock` holds them.
-
-Nine PRs then share no line but their rows' neighbours.
 
 ## The harness (`src/lib.rs`)
 
