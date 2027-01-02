@@ -51,6 +51,9 @@ fb-steps = { path = "../../steps" }
 log = { version = "0.4.35", features = ["std"] }
 # Threaded host loops.
 rayon = "1.12"
+# The host's dgemm, one thread a call: no workspace crate links a host BLAS
+# (`ccsd_products.md`).
+matrixmultiply = "0.3"
 # A run's hessian.json and timing.json.
 serde_json = { version = "1", features = ["float_roundtrip"] }
 
