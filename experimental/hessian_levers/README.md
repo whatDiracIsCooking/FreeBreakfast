@@ -19,6 +19,7 @@ card, the RTX 3080 (10 GiB).
 | [`stages.md`](stages.md) | #7857 | `stages/model.py`, no crate | One step's stages sharing device memory: a budget extension against splitting the step |
 | [`casscf_response.md`](casscf_response.md) | #7858 | `casscf_response` | The CASSCF response solved over an explicit orbital Hessian |
 | [`ccsd_solves.md`](ccsd_solves.md) | #7859 | `ccsd_solves` | DF-CCSD's first-order amplitude solves in fewer sigmas: a start, preconditioners, and the DIIS restart's cause |
+| [`ccsd_columns.md`](ccsd_columns.md) | #7910 | `ccsd_columns` | DF-CCSD's right sigma over several columns at once, what t alone gives formed once, each column with its own stop |
 | [`ccsd_products.md`](ccsd_products.md) | #7860 | `ccsd_products` | DF-CCSD's per-coordinate host products by threaded dgemm and on the GPU |
 | `mp2_response.md` (to come) | #7861 | `mp2_response` | DF-MP2's first-order response phase without rebuilding the zeroth-order amplitudes |
 | `cross_terms.md` (to come) | #7862 | `cross_terms` | `df_hessian`'s cross terms with the half-transformed integrals held across walks |
