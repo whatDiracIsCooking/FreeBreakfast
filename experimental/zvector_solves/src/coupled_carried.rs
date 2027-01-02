@@ -51,6 +51,7 @@ use fb_core_gpu::budget::{
 use fb_core_gpu::device::{DeviceSlice, part, part_mut, sync_meter};
 use fb_core_gpu::flow::{
     Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
+    WriteScratch,
 };
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager, PassSize};
 use fb_mcscf::fock::{self, Matrices};
@@ -820,7 +821,7 @@ impl Step<Run> for CoupledCarriedS {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

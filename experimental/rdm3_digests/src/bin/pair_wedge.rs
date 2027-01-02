@@ -152,7 +152,10 @@ fn gather(
             && l2.len() >= count * n.pow(4),
         "gather: the tile is inside the determinants and the buffers hold it"
     );
-    let (r, l2) = (write_address(r), write_address(l2));
+    let (r, l2) = (
+        write_address(r, card.gpu.stream()),
+        write_address(l2, card.gpu.stream()),
+    );
     // SAFETY: the vectors hold m² doubles, r and l2 the tile (the assert),
     // and the one table m lists of per words for both spins.
     let launch = || unsafe {
@@ -163,14 +166,14 @@ fn gather(
             n as i32,
             m as i32,
             m as i32,
-            links.as_ptr(),
+            links.as_ptr().on(card.gpu.stream()),
             per as i32,
-            links.as_ptr(),
+            links.as_ptr().on(card.gpu.stream()),
             per as i32,
             begin as i32,
             count as i32,
-            bra.as_ptr(),
-            ket.as_ptr(),
+            bra.as_ptr().on(card.gpu.stream()),
+            ket.as_ptr().on(card.gpu.stream()),
             r,
             l2,
         )
@@ -191,7 +194,7 @@ fn pack(
         l2.len() >= n.pow(4) * count && packed.len() >= wedge_rows(n) * count,
         "pack: the tile and its packed copy"
     );
-    let out = write_address(packed);
+    let out = write_address(packed, card.gpu.stream());
     // SAFETY: l2 holds n⁴ count doubles and packed the wedge's (the assert).
     let launch = || unsafe {
         pair_wedge_pack(
@@ -199,7 +202,7 @@ fn pack(
             n as i32,
             count as i32,
             rs_major,
-            l2.as_ptr(),
+            l2.as_ptr().on(card.gpu.stream()),
             out,
         )
     };
@@ -219,14 +222,14 @@ fn dm2_from(
         dm3p.len() >= wedge_rows(n) * n * n && dm2.len() >= n.pow(4),
         "dm2_from: the packed dm3 and dm2"
     );
-    let out = write_address(dm2);
+    let out = write_address(dm2, card.gpu.stream());
     // SAFETY: the lengths are the assert's.
     let launch = || unsafe {
         pair_wedge_dm2(
             card.gpu.stream().raw(),
             n as i32,
             electrons as i32,
-            dm3p.as_ptr(),
+            dm3p.as_ptr().on(card.gpu.stream()),
             out,
         )
     };
@@ -245,14 +248,14 @@ fn dm1_from(
         dm2.len() >= n.pow(4) && dm1.len() >= n * n,
         "dm1_from: dm2 and dm1"
     );
-    let out = write_address(dm1);
+    let out = write_address(dm1, card.gpu.stream());
     // SAFETY: the lengths are the assert's.
     let launch = || unsafe {
         pair_wedge_dm1(
             card.gpu.stream().raw(),
             n as i32,
             electrons as i32,
-            dm2.as_ptr(),
+            dm2.as_ptr().on(card.gpu.stream()),
             out,
         )
     };
@@ -271,14 +274,14 @@ fn rebuild(
         packed.len() >= wedge_rows(n) * n * n && y.len() >= n.pow(4) && full.len() >= n.pow(6),
         "rebuild: the packed wedge, Y and the tensor"
     );
-    let out = write_address(full);
+    let out = write_address(full, card.gpu.stream());
     // SAFETY: the lengths are the assert's.
     let launch = || unsafe {
         pair_wedge_rebuild(
             card.gpu.stream().raw(),
             n as i32,
-            packed.as_ptr(),
-            y.as_ptr(),
+            packed.as_ptr().on(card.gpu.stream()),
+            y.as_ptr().on(card.gpu.stream()),
             out,
         )
     };
@@ -298,7 +301,7 @@ fn fdm2(
         eri.len() >= n.pow(4) && dm3.len() >= n.pow(6) && out.len() >= n.pow(4),
         "fdm2: the integrals, dm3 and fdm2"
     );
-    let to = write_address(out);
+    let to = write_address(out, card.gpu.stream());
     // SAFETY: eri and out hold n⁴ doubles and dm3 n⁶ (the assert), out apart.
     let launch = || unsafe {
         fb_ci_rdm3_fdm2(
@@ -306,8 +309,8 @@ fn fdm2(
             ac,
             false,
             n as i32,
-            eri.as_ptr(),
-            dm3.as_ptr(),
+            eri.as_ptr().on(card.gpu.stream()),
+            dm3.as_ptr().on(card.gpu.stream()),
             to,
         )
     };
@@ -463,10 +466,10 @@ fn rdm3_wedge(
     stream.zero(dm3p)?;
     stream.zero(f3cap)?;
     stream.zero(f3acp)?;
-    let out = write_address(&mut work.consume);
+    let out = write_address(&mut work.consume, stream);
     // SAFETY: eri and consume hold n⁴ doubles, apart.
     launch_status("fb_ci_rdm3_consume_eri", || unsafe {
-        fb_ci_rdm3_consume_eri(stream.raw(), n as i32, eri.as_ptr(), out)
+        fb_ci_rdm3_consume_eri(stream.raw(), n as i32, eri.as_ptr().on(stream), out)
     })?;
     let mut tiles = 0;
     for begin in (0..n_det).step_by(width) {

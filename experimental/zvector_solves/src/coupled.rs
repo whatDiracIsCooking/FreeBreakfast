@@ -63,6 +63,7 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
+    WriteScratch,
 };
 use fb_integrals::df_eri::{
     ActiveSpaceInto, ActiveSpaceScratch, Bases, EriDims, EriManager, PassSize,
@@ -404,7 +405,7 @@ impl Step<Run> for EriS {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
@@ -945,7 +946,7 @@ impl Step<Run> for PointS {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

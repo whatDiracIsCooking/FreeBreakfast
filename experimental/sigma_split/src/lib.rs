@@ -374,7 +374,10 @@ impl Card<'_> {
         assert!(begin + count <= self.case.dim() && c.len() >= self.case.dim());
         assert!(d.len() >= count * self.case.pairs());
         let ((m, per), links) = (self.shape(), self.strings.replacements());
-        let (links, d) = (links.as_ptr(), write_address(d));
+        let (links, d) = (
+            links.as_ptr().on(self.gpu.stream()),
+            write_address(d, self.gpu.stream()),
+        );
         // SAFETY: `c` holds the vector and `d` the rows' D (the asserts);
         // the links are the live device copy of the set the counts are of;
         // `d` has no other user until the work enqueued here finishes.
@@ -393,7 +396,7 @@ impl Card<'_> {
                 begin as i32,
                 count as i32,
                 false,
-                c.as_ptr(),
+                c.as_ptr().on(self.gpu.stream()),
                 d,
             )
         })
@@ -410,7 +413,10 @@ impl Card<'_> {
         assert!(c.len() >= rows && sigma.len() >= rows);
         assert!(g.len() >= rows * (self.case.pairs() + 1));
         let ((m, per), links) = (self.shape(), self.strings.replacements());
-        let (links, sigma) = (links.as_ptr(), write_address(sigma));
+        let (links, sigma) = (
+            links.as_ptr().on(self.gpu.stream()),
+            write_address(sigma, self.gpu.stream()),
+        );
         // SAFETY: `c`, `g` and `sigma` hold every row (the asserts); the
         // links are as in `gather_d`; `sigma` has no other user until the
         // work enqueued here finishes.
@@ -427,8 +433,8 @@ impl Card<'_> {
                 per,
                 std::ptr::null(),
                 E_CORE,
-                c.as_ptr(),
-                g.as_ptr(),
+                c.as_ptr().on(self.gpu.stream()),
+                g.as_ptr().on(self.gpu.stream()),
                 sigma,
             )
         })

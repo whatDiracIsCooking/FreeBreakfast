@@ -88,7 +88,7 @@ fn gather(
 ) -> Result<()> {
     let set = card.strings;
     let (links, p, m) = (
-        set.replacements().as_ptr(),
+        set.replacements().as_ptr().on(card.gpu.stream()),
         per(set),
         set.strings().len() as i32,
     );
@@ -127,7 +127,7 @@ fn gather_adjoint(
 ) -> Result<()> {
     let set = card.strings;
     let (links, p, m) = (
-        set.replacements().as_ptr(),
+        set.replacements().as_ptr().on(card.gpu.stream()),
         per(set),
         set.strings().len() as i32,
     );
@@ -195,35 +195,38 @@ fn rdm3_adjoint(
     stream.zero(vector_bar)?;
     stream.zero(&mut consume_bar)?;
     stream.zero(&mut dm3)?;
-    let consume_p = write_address(&mut consume);
+    let consume_p = write_address(&mut consume, stream);
     // SAFETY: eri and the consume are n⁴ each, apart.
     launched("fb_ci_rdm3_consume_eri", || unsafe {
-        fb_ci_rdm3_consume_eri(raw, n32, eri.as_ptr(), consume_p)
+        fb_ci_rdm3_consume_eri(raw, n32, eri.as_ptr().on(stream), consume_p)
     })?;
     for (f3_bar, raw_bar, fdm2_bar) in [
         (&bars[1], &mut raw_ca_bar, &mut fdm2_ca_bar),
         (&bars[2], &mut raw_ac_bar, &mut fdm2_ac_bar),
     ] {
-        let (raw_p, fdm2_p) = (write_address(raw_bar), write_address(fdm2_bar));
+        let (raw_p, fdm2_p) = (
+            write_address(raw_bar, stream),
+            write_address(fdm2_bar, stream),
+        );
         // SAFETY: f3_bar and raw_bar n⁶, fdm2_bar n⁴, all apart.
         launched("fb_ci_rdm3_wedge_adjoint", || unsafe {
-            fb_ci_rdm3_wedge_adjoint(raw, n32, f3_bar.as_ptr(), raw_p, fdm2_p)
+            fb_ci_rdm3_wedge_adjoint(raw, n32, f3_bar.as_ptr().on(stream), raw_p, fdm2_p)
         })?;
     }
-    let whole_p = write_address(&mut dm3_whole_bar);
+    let whole_p = write_address(&mut dm3_whole_bar, stream);
     // SAFETY: eri and the fdm2 bars n⁴, dm3_bar and the whole bar n⁶, apart.
     launched("fb_ci_rdm3_fdm2_adjoint", || unsafe {
         fb_ci_rdm3_fdm2_adjoint(
             raw,
             n32,
-            eri.as_ptr(),
-            fdm2_ca_bar.as_ptr(),
-            fdm2_ac_bar.as_ptr(),
-            bars[0].as_ptr(),
+            eri.as_ptr().on(stream),
+            fdm2_ca_bar.as_ptr().on(stream),
+            fdm2_ac_bar.as_ptr().on(stream),
+            bars[0].as_ptr().on(stream),
             whole_p,
         )
     })?;
-    let y = write_address(vector_bar);
+    let y = write_address(vector_bar, stream);
     let mut tiles = 0;
     for begin in (0..n_det).step_by(width) {
         let count = width.min(n_det - begin);
@@ -231,13 +234,13 @@ fn rdm3_adjoint(
         let mut l2t = part_mut(&mut l2, 0, count * n4);
         let mut r_bar_t = part_mut(&mut r_bar, 0, count * nn);
         let mut l2_bar_t = part_mut(&mut l2_bar, 0, count * n4);
-        let c = vector.as_ptr();
+        let c = vector.as_ptr().on(stream);
         gather(
             card,
             (begin, count),
             (c, c),
-            write_address(&mut rt),
-            write_address(&mut l2t),
+            write_address(&mut rt, stream),
+            write_address(&mut l2t, stream),
         )?;
         let (nn32, n4_32, c32) = (nn as i32, n4 as i32, count as i32);
         gpu.gemm(
@@ -280,21 +283,21 @@ fn rdm3_adjoint(
         gather_adjoint(
             card,
             (begin, count),
-            (r_bar_t.as_ptr(), l2_bar_t.as_ptr()),
+            (r_bar_t.as_ptr().on(stream), l2_bar_t.as_ptr().on(stream)),
             (y, y),
         )?;
         tiles += 1;
     }
-    let eri_bar_p = write_address(eri_bar);
+    let eri_bar_p = write_address(eri_bar, stream);
     // SAFETY: dm3 n⁶, the fdm2 and consume bars n⁴, eri_bar n⁴, apart.
     launched("fb_ci_rdm3_eri_adjoint", || unsafe {
         fb_ci_rdm3_eri_adjoint(
             raw,
             n32,
-            dm3.as_ptr(),
-            fdm2_ca_bar.as_ptr(),
-            fdm2_ac_bar.as_ptr(),
-            consume_bar.as_ptr(),
+            dm3.as_ptr().on(stream),
+            fdm2_ca_bar.as_ptr().on(stream),
+            fdm2_ac_bar.as_ptr().on(stream),
+            consume_bar.as_ptr().on(stream),
             eri_bar_p,
         )
     })?;
@@ -324,7 +327,10 @@ fn trans_rdm3_adjoint(
     let stream = gpu.stream();
     stream.zero(bra_bar)?;
     stream.zero(ket_bar)?;
-    let (bra_y, ket_y) = (write_address(bra_bar), write_address(ket_bar));
+    let (bra_y, ket_y) = (
+        write_address(bra_bar, stream),
+        write_address(ket_bar, stream),
+    );
     let mut tiles = 0;
     for begin in (0..n_det).step_by(width) {
         let count = width.min(n_det - begin);
@@ -335,9 +341,9 @@ fn trans_rdm3_adjoint(
         gather(
             card,
             (begin, count),
-            (bra.as_ptr(), ket.as_ptr()),
-            write_address(&mut rt),
-            write_address(&mut l2t),
+            (bra.as_ptr().on(stream), ket.as_ptr().on(stream)),
+            write_address(&mut rt, stream),
+            write_address(&mut l2t, stream),
         )?;
         stream.zero(&mut l2_bar_t)?;
         digest_adjoint(
@@ -352,7 +358,7 @@ fn trans_rdm3_adjoint(
         gather_adjoint(
             card,
             (begin, count),
-            (r_bar_t.as_ptr(), l2_bar_t.as_ptr()),
+            (r_bar_t.as_ptr().on(stream), l2_bar_t.as_ptr().on(stream)),
             (ket_y, bra_y),
         )?;
         tiles += 1;

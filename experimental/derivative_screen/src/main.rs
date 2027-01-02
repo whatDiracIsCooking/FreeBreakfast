@@ -46,6 +46,7 @@ use fb_core_gpu::budget::{
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
+    WriteScratch,
 };
 use fb_derivative_pass_share::{Aux, Bra, CELL_FIELDS, aux_records, bra_records};
 use fb_integrals::df_eri::{
@@ -194,7 +195,7 @@ macro_rules! no_files {
             _: &View<'_, Run, Self>,
             _: &mut Held<'_>,
             _: &StepStreams,
-            _: &Lease<'_>,
+            _: &WriteScratch<'_>,
         ) -> Status {
             Ok(())
         }

@@ -560,7 +560,7 @@ fn build(
     let n_det = m * m;
     let links = set.replacements();
     let per = (links.len() / m.max(1)) as i32;
-    let links = links.as_ptr();
+    let links = links.as_ptr().on(stream);
     let (n32, m32, n_det32) = (n as i32, m as i32, n_det as i32);
     let lv = s.lv;
     let rdm3 = s.rdm3;
@@ -575,7 +575,7 @@ fn build(
     if lv.fused {
         // Once a vector: D of the bra, Φ and Φ⁺; for rdm3, the pairs and Φ̃.
         stream.zero(&mut s.d)?;
-        let d = write_address(&mut s.d);
+        let d = write_address(&mut s.d, stream);
         // SAFETY: d holds n_det n² doubles, the bra the vector over the one
         // set (α = β); the kernel skips a link outside its set.
         launched("fb_ci_rdm_gather_d", || unsafe {
@@ -592,25 +592,28 @@ fn build(
                 std::ptr::null(),
                 0,
                 n_det32,
-                bra.as_ptr(),
+                bra.as_ptr().on(stream),
                 d,
             )
         })?;
-        let (phi, phi_plus) = (write_address(&mut s.phi), write_address(&mut s.phi_plus));
+        let (phi, phi_plus) = (
+            write_address(&mut s.phi, stream),
+            write_address(&mut s.phi_plus, stream),
+        );
         // SAFETY: D is n_det n², Φ n_det n² and Φ⁺ n_det T, all apart.
         launched("fb_fused_phi", || unsafe {
-            fb_fused_phi(raw, n32, n_det32, s.d.as_ptr(), phi, phi_plus)
+            fb_fused_phi(raw, n32, n_det32, s.d.as_ptr().on(stream), phi, phi_plus)
         })?;
-        let index = write_address(&mut s.index);
+        let index = write_address(&mut s.index, stream);
         // SAFETY: the index is m n² int32, the links m per words.
         launched("fb_fused_pair_index", || unsafe {
             fb_fused_pair_index(raw, n32, m32, links, per, index)
         })?;
         if let Some(eri) = eri {
-            let pairs_ptr = write_address(&mut s.eri_pairs);
+            let pairs_ptr = write_address(&mut s.eri_pairs, stream);
             // SAFETY: eri is n⁴, the pairs T².
             launched("fb_fused_eri_pairs", || unsafe {
-                fb_fused_eri_pairs(raw, n32, eri.as_ptr(), pairs_ptr)
+                fb_fused_eri_pairs(raw, n32, eri.as_ptr().on(stream), pairs_ptr)
             })?;
             let t32 = t as i32;
             gpu.gemm(
@@ -635,7 +638,7 @@ fn build(
             let width = s.width.min(s.columns - begin);
             let (begin32, w32) = (begin as i32, width as i32);
             let mut bt = part_mut(&mut s.b, 0, width * nb * nn);
-            let b = write_address(&mut bt);
+            let b = write_address(&mut bt, stream);
             if rdm3 && !lv.fold {
                 // SAFETY: B holds width 3 n², Φ̃ n_det T, the ket n_det.
                 launched("fb_fused_gather_b", || unsafe {
@@ -650,8 +653,8 @@ fn build(
                         per,
                         begin32,
                         w32,
-                        ket.as_ptr(),
-                        s.phi_tilde.as_ptr(),
+                        ket.as_ptr().on(stream),
+                        s.phi_tilde.as_ptr().on(stream),
                         b,
                     )
                 })?;
@@ -669,17 +672,23 @@ fn build(
                         w32,
                         lv.fold,
                         rdm3,
-                        ket.as_ptr(),
-                        s.phi_tilde.as_ptr(),
+                        ket.as_ptr().on(stream),
+                        s.phi_tilde.as_ptr().on(stream),
                         b,
                     )
                 })?;
             }
             // The kept list (or None, every column) and its width.
             let (list, kw) = if lv.compact {
-                let (keep, list) = (write_address(&mut s.keep), write_address(&mut s.list));
-                let (kept, packed) = (write_address(&mut s.kept), write_address(&mut s.packed_b));
-                let b = s.b.as_ptr();
+                let (keep, list) = (
+                    write_address(&mut s.keep, stream),
+                    write_address(&mut s.list, stream),
+                );
+                let (kept, packed) = (
+                    write_address(&mut s.kept, stream),
+                    write_address(&mut s.packed_b, stream),
+                );
+                let b = s.b.as_ptr().on(stream);
                 if rdm3 {
                     // SAFETY: B width 3 n², keep and list width int32, kept
                     // one, the packed B width 3 n²; all apart.
@@ -695,7 +704,7 @@ fn build(
                     })?;
                 }
                 let kept = s.kept(card)?;
-                (Some(s.list.as_ptr()), kept)
+                (Some(s.list.as_ptr().on(stream)), kept)
             } else {
                 (None, width)
             };
@@ -706,8 +715,8 @@ fn build(
             }
             let k32 = kw as i32;
             let mut lt = part_mut(&mut s.l2, 0, kw * l2_rows);
-            let l2 = write_address(&mut lt);
-            let (index, phi) = (s.index.as_ptr(), s.phi.as_ptr());
+            let l2 = write_address(&mut lt, stream);
+            let (index, phi) = (s.index.as_ptr().on(stream), s.phi.as_ptr().on(stream));
             if lv.fold || lv.wedge {
                 let list = list.unwrap_or(std::ptr::null());
                 // SAFETY: L2 holds kw rows of l2_rows, Φ n_det n², the index
@@ -746,17 +755,20 @@ fn build(
     } else {
         // The two-hop build over the triangle, its L2 packed onto the wedge.
         if let Some(eri) = eri {
-            let out = write_address(&mut s.consume);
+            let out = write_address(&mut s.consume, stream);
             // SAFETY: eri and consume hold n⁴ doubles, apart.
             launched("fb_ci_rdm3_consume_eri", || unsafe {
-                fb_ci_rdm3_consume_eri(raw, n32, eri.as_ptr(), out)
+                fb_ci_rdm3_consume_eri(raw, n32, eri.as_ptr().on(stream), out)
             })?;
         }
         for begin in (0..s.columns).step_by(s.width) {
             let count = s.width.min(s.columns - begin);
             let mut rt = part_mut(&mut s.r, 0, count * nn);
             let mut l2t = part_mut(&mut s.l2, 0, count * n4);
-            let (r, l2) = (write_address(&mut rt), write_address(&mut l2t));
+            let (r, l2) = (
+                write_address(&mut rt, stream),
+                write_address(&mut l2t, stream),
+            );
             // SAFETY: the vectors hold m² doubles, R and L2 the tile; the
             // tile ends inside the triangle.
             launched("fb_rdm3_fold_gather", || unsafe {
@@ -768,17 +780,17 @@ fn build(
                     per,
                     begin as i32,
                     count as i32,
-                    bra.as_ptr(),
-                    ket.as_ptr(),
+                    bra.as_ptr().on(stream),
+                    ket.as_ptr().on(stream),
                     r,
                     l2,
                 )
             })?;
             let mut pt = part_mut(&mut s.packed, 0, count * wr);
-            let p = write_address(&mut pt);
+            let p = write_address(&mut pt, stream);
             // SAFETY: L2 holds n⁴ count doubles, the packed tile the wedge's.
             launched("pair_wedge_pack", || unsafe {
-                pair_wedge_pack(raw, n32, count as i32, false, s.l2.as_ptr(), p)
+                pair_wedge_pack(raw, n32, count as i32, false, s.l2.as_ptr().on(stream), p)
             })?;
             let (rt, l2t) = (part(&s.r, 0, count * nn), part(&s.l2, 0, count * n4));
             let pt = part(&s.packed, 0, count * wr);
@@ -799,20 +811,28 @@ fn build(
     // After the tiles: the scatter (lever 3's Out) and the rebuild.
     let electrons = (2 * card.set.n_electrons()) as i32;
     let [x0, x1, x2] = outs;
-    let (x0, x1, x2) = (write_address(x0), write_address(x1), write_address(x2));
+    let (x0, x1, x2) = (
+        write_address(x0, stream),
+        write_address(x1, stream),
+        write_address(x2, stream),
+    );
     let [p0, p1, p2] = &mut s.outs;
-    let (p0, p1, p2) = (write_address(p0), write_address(p1), write_address(p2));
-    let fdm2 = write_address(&mut s.fdm2);
+    let (p0, p1, p2) = (
+        write_address(p0, stream),
+        write_address(p1, stream),
+        write_address(p2, stream),
+    );
+    let fdm2 = write_address(&mut s.fdm2, stream);
     if let Some(eri) = eri {
-        let eri = eri.as_ptr();
+        let eri = eri.as_ptr().on(stream);
         if lv.wedge {
             if lv.fused {
                 // SAFETY: Out is 3 n² × T(n²), each packed output T(n²) n².
                 launched("combined_scatter", || unsafe {
-                    combined_scatter(raw, n32, 3, true, s.acc.as_ptr(), p0, p1, p2)
+                    combined_scatter(raw, n32, 3, true, s.acc.as_ptr().on(stream), p0, p1, p2)
                 })?;
             }
-            let dm2 = write_address(&mut s.dm2);
+            let dm2 = write_address(&mut s.dm2, stream);
             // SAFETY: the packed dm3 T(n²) n², dm2 n⁴, dm3 n⁶, fdm2 n⁴; apart.
             launched("pair_wedge_dm2", || unsafe {
                 pair_wedge_dm2(raw, n32, electrons, p0, dm2)
@@ -834,7 +854,7 @@ fn build(
         } else {
             // SAFETY: Out is 3 n⁶, each output n⁶, all apart.
             launched("fb_fused_scatter", || unsafe {
-                fb_fused_scatter(raw, n32, s.acc.as_ptr(), x0, x1, x2)
+                fb_fused_scatter(raw, n32, s.acc.as_ptr().on(stream), x0, x1, x2)
             })?;
             for (ac, f3) in [(false, x1), (true, x2)] {
                 // SAFETY: eri n⁴, dm3 n⁶, fdm2 n⁴, f3 n⁶, apart.
@@ -854,7 +874,7 @@ fn build(
             let to = if lv.wedge { p0 } else { x2 };
             // SAFETY: Out is n² × cols, the packed dm3 T(n²) n² or dm3 n⁶.
             launched("combined_scatter", || unsafe {
-                combined_scatter(raw, n32, 1, lv.wedge, s.acc.as_ptr(), to, to, to)
+                combined_scatter(raw, n32, 1, lv.wedge, s.acc.as_ptr().on(stream), to, to, to)
             })?;
         }
         if !lv.wedge {

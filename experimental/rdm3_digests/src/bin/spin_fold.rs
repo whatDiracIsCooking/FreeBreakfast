@@ -164,7 +164,10 @@ fn fold_gather(
             && l2.len() >= width * n.pow(4),
         "fold_gather: the tile is inside the triangle and the buffers hold it"
     );
-    let (r, l2) = (write_address(r), write_address(l2));
+    let (r, l2) = (
+        write_address(r, card.gpu.stream()),
+        write_address(l2, card.gpu.stream()),
+    );
     // SAFETY: the vectors hold m² doubles, r and l2 the tile's R and L2 (the
     // assert), the table m lists of per words; the kernel skips a link
     // outside the set or the orbitals.
@@ -173,12 +176,12 @@ fn fold_gather(
             card.gpu.stream().raw(),
             n as i32,
             m as i32,
-            links.as_ptr(),
+            links.as_ptr().on(card.gpu.stream()),
             per as i32,
             begin as i32,
             width as i32,
-            bra.as_ptr(),
-            ket.as_ptr(),
+            bra.as_ptr().on(card.gpu.stream()),
+            ket.as_ptr().on(card.gpu.stream()),
             r,
             l2,
         )
@@ -197,10 +200,16 @@ fn fold_pack(
         c.len() == m * m && packed.len() >= triangle(m),
         "fold_pack: m² in, the triangle out"
     );
-    let out = write_address(packed);
+    let out = write_address(packed, card.gpu.stream());
     // SAFETY: c holds m² doubles and packed the triangle (the assert).
-    let launch =
-        || unsafe { fb_rdm3_fold_pack(card.gpu.stream().raw(), m as i32, c.as_ptr(), out) };
+    let launch = || unsafe {
+        fb_rdm3_fold_pack(
+            card.gpu.stream().raw(),
+            m as i32,
+            c.as_ptr().on(card.gpu.stream()),
+            out,
+        )
+    };
     launch_status("fb_rdm3_fold_pack", launch)
 }
 
@@ -309,10 +318,10 @@ fn rdm3_folded(
     stream.zero(dm3)?;
     stream.zero(f3ca)?;
     stream.zero(f3ac)?;
-    let out = write_address(&mut consume);
+    let out = write_address(&mut consume, stream);
     // SAFETY: eri and consume hold n⁴ doubles, apart.
     raw("fb_ci_rdm3_consume_eri", || unsafe {
-        fb_ci_rdm3_consume_eri(stream.raw(), n as i32, eri.as_ptr(), out)
+        fb_ci_rdm3_consume_eri(stream.raw(), n as i32, eri.as_ptr().on(stream), out)
     })?;
     let mut tiles = 0;
     for begin in (0..n_tri).step_by(width) {
@@ -336,8 +345,11 @@ fn rdm3_folded(
         tiles += 1;
     }
     // fdm2 and the wedge need the fully summed dm3 and f3: ca, then ac.
-    for (ac, f3) in [(false, write_address(f3ca)), (true, write_address(f3ac))] {
-        let out = write_address(&mut fdm2);
+    for (ac, f3) in [
+        (false, write_address(f3ca, stream)),
+        (true, write_address(f3ac, stream)),
+    ] {
+        let out = write_address(&mut fdm2, stream);
         // SAFETY: eri and fdm2 hold n⁴ doubles and dm3 n⁶, fdm2 apart.
         raw("fb_ci_rdm3_fdm2", || unsafe {
             fb_ci_rdm3_fdm2(
@@ -345,14 +357,14 @@ fn rdm3_folded(
                 ac,
                 false,
                 n as i32,
-                eri.as_ptr(),
-                dm3.as_ptr(),
+                eri.as_ptr().on(stream),
+                dm3.as_ptr().on(stream),
                 out,
             )
         })?;
         // SAFETY: fdm2 holds n⁴ doubles and f3 n⁶, apart.
         raw("fb_ci_rdm3_wedge", || unsafe {
-            fb_ci_rdm3_wedge(stream.raw(), n as i32, fdm2.as_ptr(), f3)
+            fb_ci_rdm3_wedge(stream.raw(), n as i32, fdm2.as_ptr().on(stream), f3)
         })?;
     }
     Ok(tiles)

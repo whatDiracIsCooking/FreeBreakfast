@@ -420,7 +420,7 @@ fn gather(
 ) -> Result<()> {
     let set = card.strings;
     let (links, p, m) = (
-        set.replacements().as_ptr(),
+        set.replacements().as_ptr().on(card.gpu.stream()),
         per(set),
         set.strings().len() as i32,
     );
@@ -448,7 +448,7 @@ fn gather_adjoint(
 ) -> Result<()> {
     let set = card.strings;
     let (links, p, m) = (
-        set.replacements().as_ptr(),
+        set.replacements().as_ptr().on(card.gpu.stream()),
         per(set),
         set.strings().len() as i32,
     );
@@ -473,7 +473,7 @@ fn gather_adjoint(
 /// The full bar from the triangle's gradient `y`, in place, for parity σ.
 fn mirror(card: &Card<'_>, sigma: f64, y: &mut DeviceBuf<f64>) -> Result<()> {
     let m = card.set.count();
-    let p = write_address(y);
+    let p = write_address(y, card.gpu.stream());
     // SAFETY: y holds m² doubles, the vector's bar.
     launch_status("fb_adjoint_combined_mirror", || unsafe {
         fb_adjoint_combined_mirror(card.gpu.stream().raw(), m as i32, sigma, p)
@@ -522,35 +522,38 @@ fn rdm3_adjoint(
     stream.zero(vector_bar)?;
     stream.zero(&mut consume_bar)?;
     stream.zero(&mut dm3)?;
-    let consume_p = write_address(&mut consume);
+    let consume_p = write_address(&mut consume, stream);
     // SAFETY: eri and the consume are n⁴ each, apart.
     launch_status("fb_ci_rdm3_consume_eri", || unsafe {
-        fb_ci_rdm3_consume_eri(raw, n32, eri.as_ptr(), consume_p)
+        fb_ci_rdm3_consume_eri(raw, n32, eri.as_ptr().on(stream), consume_p)
     })?;
     for (f3_bar, raw_bar, fdm2_bar) in [
         (&bars[1], &mut raw_ca_bar, &mut fdm2_ca_bar),
         (&bars[2], &mut raw_ac_bar, &mut fdm2_ac_bar),
     ] {
-        let (raw_p, fdm2_p) = (write_address(raw_bar), write_address(fdm2_bar));
+        let (raw_p, fdm2_p) = (
+            write_address(raw_bar, stream),
+            write_address(fdm2_bar, stream),
+        );
         // SAFETY: f3_bar and raw_bar n⁶, fdm2_bar n⁴, all apart.
         launch_status("fb_ci_rdm3_wedge_adjoint", || unsafe {
-            fb_ci_rdm3_wedge_adjoint(raw, n32, f3_bar.as_ptr(), raw_p, fdm2_p)
+            fb_ci_rdm3_wedge_adjoint(raw, n32, f3_bar.as_ptr().on(stream), raw_p, fdm2_p)
         })?;
     }
-    let whole_p = write_address(&mut dm3_whole_bar);
+    let whole_p = write_address(&mut dm3_whole_bar, stream);
     // SAFETY: eri and the fdm2 bars n⁴, dm3_bar and the whole bar n⁶, apart.
     launch_status("fb_ci_rdm3_fdm2_adjoint", || unsafe {
         fb_ci_rdm3_fdm2_adjoint(
             raw,
             n32,
-            eri.as_ptr(),
-            fdm2_ca_bar.as_ptr(),
-            fdm2_ac_bar.as_ptr(),
-            bars[0].as_ptr(),
+            eri.as_ptr().on(stream),
+            fdm2_ca_bar.as_ptr().on(stream),
+            fdm2_ac_bar.as_ptr().on(stream),
+            bars[0].as_ptr().on(stream),
             whole_p,
         )
     })?;
-    let y = write_address(vector_bar);
+    let y = write_address(vector_bar, stream);
     let mut tiles = 0;
     for begin in (0..cols).step_by(width) {
         let count = width.min(cols - begin);
@@ -558,14 +561,14 @@ fn rdm3_adjoint(
         let mut l2t = part_mut(&mut l2, 0, count * n4);
         let mut r_bar_t = part_mut(&mut r_bar, 0, count * nn);
         let mut l2_bar_t = part_mut(&mut l2_bar, 0, count * n4);
-        let c = vector.as_ptr();
+        let c = vector.as_ptr().on(stream);
         gather(
             card,
             fold.is_some(),
             (begin, count),
             (c, c),
-            write_address(&mut rt),
-            write_address(&mut l2t),
+            write_address(&mut rt, stream),
+            write_address(&mut l2t, stream),
         )?;
         let (nn32, n4_32, c32) = (nn as i32, n4 as i32, count as i32);
         gpu.gemm(
@@ -609,7 +612,7 @@ fn rdm3_adjoint(
             card,
             fold.is_some(),
             (begin, count),
-            (r_bar_t.as_ptr(), l2_bar_t.as_ptr()),
+            (r_bar_t.as_ptr().on(stream), l2_bar_t.as_ptr().on(stream)),
             (y, y),
         )?;
         tiles += 1;
@@ -617,16 +620,16 @@ fn rdm3_adjoint(
     if let Some(sigma) = fold {
         mirror(card, sigma, vector_bar)?;
     }
-    let eri_bar_p = write_address(eri_bar);
+    let eri_bar_p = write_address(eri_bar, stream);
     // SAFETY: dm3 n⁶, the fdm2 and consume bars n⁴, eri_bar n⁴, apart.
     launch_status("fb_ci_rdm3_eri_adjoint", || unsafe {
         fb_ci_rdm3_eri_adjoint(
             raw,
             n32,
-            dm3.as_ptr(),
-            fdm2_ca_bar.as_ptr(),
-            fdm2_ac_bar.as_ptr(),
-            consume_bar.as_ptr(),
+            dm3.as_ptr().on(stream),
+            fdm2_ca_bar.as_ptr().on(stream),
+            fdm2_ac_bar.as_ptr().on(stream),
+            consume_bar.as_ptr().on(stream),
             eri_bar_p,
         )
     })?;
@@ -658,7 +661,10 @@ fn trans_rdm3_adjoint(
     let stream = gpu.stream();
     stream.zero(bra_bar)?;
     stream.zero(ket_bar)?;
-    let (bra_y, ket_y) = (write_address(bra_bar), write_address(ket_bar));
+    let (bra_y, ket_y) = (
+        write_address(bra_bar, stream),
+        write_address(ket_bar, stream),
+    );
     let mut tiles = 0;
     for begin in (0..cols).step_by(width) {
         let count = width.min(cols - begin);
@@ -670,9 +676,9 @@ fn trans_rdm3_adjoint(
             card,
             fold.is_some(),
             (begin, count),
-            (bra.as_ptr(), ket.as_ptr()),
-            write_address(&mut rt),
-            write_address(&mut l2t),
+            (bra.as_ptr().on(stream), ket.as_ptr().on(stream)),
+            write_address(&mut rt, stream),
+            write_address(&mut l2t, stream),
         )?;
         stream.zero(&mut l2_bar_t)?;
         digest_adjoint(
@@ -688,7 +694,7 @@ fn trans_rdm3_adjoint(
             card,
             fold.is_some(),
             (begin, count),
-            (r_bar_t.as_ptr(), l2_bar_t.as_ptr()),
+            (r_bar_t.as_ptr().on(stream), l2_bar_t.as_ptr().on(stream)),
             (ket_y, bra_y),
         )?;
         tiles += 1;
@@ -732,7 +738,7 @@ fn pack(
     packed: &mut impl DeviceSliceMut<f64>,
 ) -> Result<()> {
     let n = card.set.n_orbitals();
-    let out = write_address(packed);
+    let out = write_address(packed, card.gpu.stream());
     // SAFETY: l2 holds n⁴ count and packed P count doubles (the callers'
     // parts), apart.
     launch_status("pair_wedge_pack", || unsafe {
@@ -741,7 +747,7 @@ fn pack(
             n as i32,
             count as i32,
             false,
-            l2.as_ptr(),
+            l2.as_ptr().on(card.gpu.stream()),
             out,
         )
     })
@@ -755,14 +761,14 @@ fn unpack_add(
     l2_bar: &mut impl DeviceSliceMut<f64>,
 ) -> Result<()> {
     let n = card.set.n_orbitals();
-    let out = write_address(l2_bar);
+    let out = write_address(l2_bar, card.gpu.stream());
     // SAFETY: packed_bar holds P count and l2_bar n⁴ count doubles, apart.
     launch_status("fb_adjoint_combined_unpack_add", || unsafe {
         fb_adjoint_combined_unpack_add(
             card.gpu.stream().raw(),
             n as i32,
             count as i32,
-            packed_bar.as_ptr(),
+            packed_bar.as_ptr().on(card.gpu.stream()),
             out,
         )
     })
@@ -777,13 +783,16 @@ fn rebuild_adjoint(
     y_bar: &mut impl DeviceSliceMut<f64>,
 ) -> Result<()> {
     let n = card.set.n_orbitals();
-    let (p, y) = (write_address(packed_bar), write_address(y_bar));
+    let (p, y) = (
+        write_address(packed_bar, card.gpu.stream()),
+        write_address(y_bar, card.gpu.stream()),
+    );
     // SAFETY: full_bar n⁶, packed_bar n² P, y_bar n⁴, all apart.
     launch_status("fb_adjoint_combined_rebuild_adjoint", || unsafe {
         fb_adjoint_combined_rebuild_adjoint(
             card.gpu.stream().raw(),
             n as i32,
-            full_bar.as_ptr(),
+            full_bar.as_ptr().on(card.gpu.stream()),
             p,
             y,
         )
@@ -799,14 +808,14 @@ fn dm2_adjoint(
 ) -> Result<()> {
     let n = card.set.n_orbitals();
     let electrons = 2 * card.set.n_electrons();
-    let p = write_address(packed_bar);
+    let p = write_address(packed_bar, card.gpu.stream());
     // SAFETY: dm2_bar n⁴ and packed_bar n² P, apart.
     launch_status("fb_adjoint_combined_dm2_adjoint", || unsafe {
         fb_adjoint_combined_dm2_adjoint(
             card.gpu.stream().raw(),
             n as i32,
             electrons as i32,
-            dm2_bar.as_ptr(),
+            dm2_bar.as_ptr().on(card.gpu.stream()),
             p,
         )
     })
@@ -823,15 +832,27 @@ fn unpack_dm3(
     let n = card.set.n_orbitals();
     let electrons = 2 * card.set.n_electrons();
     let raw = card.gpu.stream().raw();
-    let d2 = write_address(dm2);
+    let d2 = write_address(dm2, card.gpu.stream());
     // SAFETY: packed n² P and dm2 n⁴, apart.
     launch_status("pair_wedge_dm2", || unsafe {
-        pair_wedge_dm2(raw, n as i32, electrons as i32, packed.as_ptr(), d2)
+        pair_wedge_dm2(
+            raw,
+            n as i32,
+            electrons as i32,
+            packed.as_ptr().on(card.gpu.stream()),
+            d2,
+        )
     })?;
-    let d3 = write_address(dm3);
+    let d3 = write_address(dm3, card.gpu.stream());
     // SAFETY: packed n² P, dm2 n⁴ and dm3 n⁶, apart.
     launch_status("pair_wedge_rebuild", || unsafe {
-        pair_wedge_rebuild(raw, n as i32, packed.as_ptr(), dm2.as_ptr(), d3)
+        pair_wedge_rebuild(
+            raw,
+            n as i32,
+            packed.as_ptr().on(card.gpu.stream()),
+            dm2.as_ptr().on(card.gpu.stream()),
+            d3,
+        )
     })
 }
 
@@ -951,29 +972,29 @@ fn rdm3_adjoint_wedge(
     stream.zero(vector_bar)?;
     stream.zero(&mut consume_bar)?;
     stream.zero(&mut packed_dm3)?;
-    let consume_p = write_address(&mut consume);
+    let consume_p = write_address(&mut consume, stream);
     // SAFETY: eri and the consume are n⁴ each, apart.
     launch_status("fb_ci_rdm3_consume_eri", || unsafe {
-        fb_ci_rdm3_consume_eri(raw, n32, eri.as_ptr(), consume_p)
+        fb_ci_rdm3_consume_eri(raw, n32, eri.as_ptr().on(stream), consume_p)
     })?;
     rebuild_adjoint(card, &bars[1], &mut p_ca_bar, &mut fdm2_ca_bar)?;
     rebuild_adjoint(card, &bars[2], &mut p_ac_bar, &mut fdm2_ac_bar)?;
-    let whole_p = write_address(&mut dm3_whole_bar);
+    let whole_p = write_address(&mut dm3_whole_bar, stream);
     // SAFETY: eri and the fdm2 bars n⁴, dm3_bar and the whole bar n⁶, apart.
     launch_status("fb_ci_rdm3_fdm2_adjoint", || unsafe {
         fb_ci_rdm3_fdm2_adjoint(
             raw,
             n32,
-            eri.as_ptr(),
-            fdm2_ca_bar.as_ptr(),
-            fdm2_ac_bar.as_ptr(),
-            bars[0].as_ptr(),
+            eri.as_ptr().on(stream),
+            fdm2_ca_bar.as_ptr().on(stream),
+            fdm2_ac_bar.as_ptr().on(stream),
+            bars[0].as_ptr().on(stream),
             whole_p,
         )
     })?;
     rebuild_adjoint(card, &dm3_whole_bar, &mut p_dm3_bar, &mut dm2_bar)?;
     dm2_adjoint(card, &dm2_bar, &mut p_dm3_bar)?;
-    let y = write_address(vector_bar);
+    let y = write_address(vector_bar, stream);
     let mut tiles = 0;
     for begin in (0..cols).step_by(width) {
         let count = width.min(cols - begin);
@@ -986,14 +1007,14 @@ fn rdm3_adjoint_wedge(
         let mut w_ca_bar_t = part_mut(&mut w_ca_bar, 0, count * nn);
         let mut w_ac_bar_t = part_mut(&mut w_ac_bar, 0, count * nn);
         let mut lpt = part_mut(&mut lp, 0, count * rows);
-        let c = vector.as_ptr();
+        let c = vector.as_ptr().on(stream);
         gather(
             card,
             fold.is_some(),
             (begin, count),
             (c, c),
-            write_address(&mut rt),
-            write_address(&mut l2t),
+            write_address(&mut rt, stream),
+            write_address(&mut l2t, stream),
         )?;
         pack(card, count, &l2t, &mut lpt)?;
         wedge_digest(gpu, n, count, &rt, &lpt, &mut packed_dm3)?;
@@ -1024,7 +1045,7 @@ fn rdm3_adjoint_wedge(
             card,
             fold.is_some(),
             (begin, count),
-            (r_bar_t.as_ptr(), l2_bar_t.as_ptr()),
+            (r_bar_t.as_ptr().on(stream), l2_bar_t.as_ptr().on(stream)),
             (y, y),
         )?;
         tiles += 1;
@@ -1033,16 +1054,16 @@ fn rdm3_adjoint_wedge(
         mirror(card, sigma, vector_bar)?;
     }
     unpack_dm3(card, &packed_dm3, &mut dm2, &mut dm3)?;
-    let eri_bar_p = write_address(eri_bar);
+    let eri_bar_p = write_address(eri_bar, stream);
     // SAFETY: dm3 n⁶, the fdm2 and consume bars n⁴, eri_bar n⁴, apart.
     launch_status("fb_ci_rdm3_eri_adjoint", || unsafe {
         fb_ci_rdm3_eri_adjoint(
             raw,
             n32,
-            dm3.as_ptr(),
-            fdm2_ca_bar.as_ptr(),
-            fdm2_ac_bar.as_ptr(),
-            consume_bar.as_ptr(),
+            dm3.as_ptr().on(stream),
+            fdm2_ca_bar.as_ptr().on(stream),
+            fdm2_ac_bar.as_ptr().on(stream),
+            consume_bar.as_ptr().on(stream),
             eri_bar_p,
         )
     })?;
@@ -1084,7 +1105,10 @@ fn trans_rdm3_adjoint_wedge(
     stream.zero(ket_bar)?;
     rebuild_adjoint(card, dm3_bar, &mut p_bar, &mut dm2_bar)?;
     dm2_adjoint(card, &dm2_bar, &mut p_bar)?;
-    let (bra_y, ket_y) = (write_address(bra_bar), write_address(ket_bar));
+    let (bra_y, ket_y) = (
+        write_address(bra_bar, stream),
+        write_address(ket_bar, stream),
+    );
     let mut tiles = 0;
     for begin in (0..cols).step_by(width) {
         let count = width.min(cols - begin);
@@ -1097,9 +1121,9 @@ fn trans_rdm3_adjoint_wedge(
             card,
             fold.is_some(),
             (begin, count),
-            (bra.as_ptr(), ket.as_ptr()),
-            write_address(&mut rt),
-            write_address(&mut l2t),
+            (bra.as_ptr().on(stream), ket.as_ptr().on(stream)),
+            write_address(&mut rt, stream),
+            write_address(&mut l2t, stream),
         )?;
         pack(card, count, &l2t, &mut lpt)?;
         wedge_x_bar(gpu, n, count, &p_bar, &lpt, &mut r_bar_t)?;
@@ -1110,7 +1134,7 @@ fn trans_rdm3_adjoint_wedge(
             card,
             fold.is_some(),
             (begin, count),
-            (r_bar_t.as_ptr(), l2_bar_t.as_ptr()),
+            (r_bar_t.as_ptr().on(stream), l2_bar_t.as_ptr().on(stream)),
             (ket_y, bra_y),
         )?;
         tiles += 1;
@@ -1526,14 +1550,14 @@ fn wedge_transpose_test(card: &Card<'_>) -> Result<bool> {
     );
     let (pd, yd, td) = (card.upload(&p), card.upload(&yv), card.upload(&t_bar));
     let mut full = card.zeros(n6);
-    let out = write_address(&mut full);
+    let out = write_address(&mut full, card.gpu.stream());
     // SAFETY: P n² P, Y n⁴, full n⁶, apart.
     launch_status("pair_wedge_rebuild", || unsafe {
         pair_wedge_rebuild(
             card.gpu.stream().raw(),
             n as i32,
-            pd.as_ptr(),
-            yd.as_ptr(),
+            pd.as_ptr().on(card.gpu.stream()),
+            yd.as_ptr().on(card.gpu.stream()),
             out,
         )
     })?;
@@ -1552,14 +1576,14 @@ fn wedge_transpose_test(card: &Card<'_>) -> Result<bool> {
     let d2d = card.upload(&d2_bar);
     let mut d2 = card.zeros(n4);
     let electrons = 2 * card.set.n_electrons();
-    let out = write_address(&mut d2);
+    let out = write_address(&mut d2, card.gpu.stream());
     // SAFETY: P n² P and dm2 n⁴, apart.
     launch_status("pair_wedge_dm2", || unsafe {
         pair_wedge_dm2(
             card.gpu.stream().raw(),
             n as i32,
             electrons as i32,
-            pd.as_ptr(),
+            pd.as_ptr().on(card.gpu.stream()),
             out,
         )
     })?;
@@ -1649,7 +1673,7 @@ fn lever3_transpose_test(
     let set = card.strings;
     let n = set.n_orbitals();
     let (nn, n4, t, n_det, m) = (n * n, n.pow(4), pairs(n), card.n_det(), set.strings().len());
-    let (links, per_set) = (set.replacements().as_ptr(), per(set));
+    let (links, per_set) = (set.replacements().as_ptr().on(gpu.stream()), per(set));
     let (n32, m32, n_det32, t32) = (n as i32, m as i32, n_det as i32, t as i32);
     let norm = |v: &[f64]| dot(v, v).sqrt();
     let seed = 0x4409_0000 + n as u64;
@@ -1666,7 +1690,7 @@ fn lever3_transpose_test(
         let (c, d_bar) = (draws(n_det, seed), draws(n_det * nn, seed + 1));
         let (cd, d_bar_d) = (card.upload(&c), card.upload(&d_bar));
         let mut d = card.zeros(n_det * nn);
-        let d_p = write_address(&mut d);
+        let d_p = write_address(&mut d, gpu.stream());
         // SAFETY: c is n_det, D n_det n², over the one set for both spins.
         launch_status("fb_ci_rdm_gather_d", || unsafe {
             fb_ci_rdm_gather_d(
@@ -1682,12 +1706,12 @@ fn lever3_transpose_test(
                 std::ptr::null(),
                 0,
                 n_det32,
-                cd.as_ptr(),
+                cd.as_ptr().on(gpu.stream()),
                 d_p,
             )
         })?;
         let mut c_bar = card.zeros(n_det);
-        let c_bar_p = write_address(&mut c_bar);
+        let c_bar_p = write_address(&mut c_bar, gpu.stream());
         // SAFETY: D̄ n_det n², c̄ n_det, apart.
         launch_status("fb_adjoint_combined_gather_d_adjoint", || unsafe {
             fb_adjoint_combined_gather_d_adjoint(
@@ -1699,7 +1723,7 @@ fn lever3_transpose_test(
                 per_set,
                 links,
                 per_set,
-                d_bar_d.as_ptr(),
+                d_bar_d.as_ptr().on(gpu.stream()),
                 c_bar_p,
             )
         })?;
@@ -1719,10 +1743,20 @@ fn lever3_transpose_test(
         let dx = draws(n_det * nn, seed + 2);
         let dxd = card.upload(&dx);
         let (mut phi_m, mut plus) = (card.zeros(n_det * nn), card.zeros(n_det * t));
-        let (phi_p, plus_p) = (write_address(&mut phi_m), write_address(&mut plus));
+        let (phi_p, plus_p) = (
+            write_address(&mut phi_m, gpu.stream()),
+            write_address(&mut plus, gpu.stream()),
+        );
         // SAFETY: D and Φ n_det n², Φ⁺ n_det T, apart.
         launch_status("fb_fused_phi", || unsafe {
-            fb_fused_phi(raw, n32, n_det32, dxd.as_ptr(), phi_p, plus_p)
+            fb_fused_phi(
+                raw,
+                n32,
+                n_det32,
+                dxd.as_ptr().on(gpu.stream()),
+                phi_p,
+                plus_p,
+            )
         })?;
         let (phi_v, plus_v) = (card.download(&phi_m), card.download(&plus));
         let (phi_bar, plus_bar) = (draws(n_det * nn, seed + 3), draws(n_det * t, seed + 4));
@@ -1738,15 +1772,15 @@ fn lever3_transpose_test(
         );
         let (phi_bar_d, plus_bar_d) = (card.upload(&phi_bar), card.upload(&plus_bar));
         let mut d_bar2 = card.zeros(n_det * nn);
-        let d_bar_p = write_address(&mut d_bar2);
+        let d_bar_p = write_address(&mut d_bar2, gpu.stream());
         // SAFETY: Φ̄ and D̄ n_det n², Φ⁺̄ n_det T, apart.
         launch_status("fb_adjoint_combined_phi_adjoint", || unsafe {
             fb_adjoint_combined_phi_adjoint(
                 raw,
                 n32,
                 n_det32,
-                phi_bar_d.as_ptr(),
-                plus_bar_d.as_ptr(),
+                phi_bar_d.as_ptr().on(gpu.stream()),
+                plus_bar_d.as_ptr().on(gpu.stream()),
                 d_bar_p,
             )
         })?;
@@ -1772,10 +1806,10 @@ fn lever3_transpose_test(
             card.upload(&tilde_bar),
         );
         let mut pair_m = card.zeros(t * t);
-        let pair_p = write_address(&mut pair_m);
+        let pair_p = write_address(&mut pair_m, gpu.stream());
         // SAFETY: eri n⁴, the pairs T².
         launch_status("fb_fused_eri_pairs", || unsafe {
-            fb_fused_eri_pairs(raw, n32, eri_d.as_ptr(), pair_p)
+            fb_fused_eri_pairs(raw, n32, eri_d.as_ptr().on(gpu.stream()), pair_p)
         })?;
         let mut tilde = card.zeros(n_det * t);
         gpu.gemm(
@@ -1816,10 +1850,15 @@ fn lever3_transpose_test(
             t32,
         )?;
         let mut eri_bar = card.zeros(n4);
-        let eri_bar_p = write_address(&mut eri_bar);
+        let eri_bar_p = write_address(&mut eri_bar, gpu.stream());
         // SAFETY: pairs̄ T², eri̅ n⁴, apart.
         launch_status("fb_adjoint_combined_eri_pairs_adjoint", || unsafe {
-            fb_adjoint_combined_eri_pairs_adjoint(raw, n32, pairs_bar.as_ptr(), eri_bar_p)
+            fb_adjoint_combined_eri_pairs_adjoint(
+                raw,
+                n32,
+                pairs_bar.as_ptr().on(gpu.stream()),
+                eri_bar_p,
+            )
         })?;
         let (tilde_v, plus_bar2, eri_bar) = (
             card.download(&tilde),
@@ -1851,7 +1890,7 @@ fn lever3_transpose_test(
         let (cxd, tilde_xd, b_bar_d) =
             (card.upload(&cx), card.upload(&tilde_x), card.upload(&b_bar));
         let mut b = card.zeros(width * 3 * nn);
-        let b_p = write_address(&mut b);
+        let b_p = write_address(&mut b, gpu.stream());
         // SAFETY: B width 3 n², Φ̃ n_det T, c n_det; the tile ends within n_det.
         launch_status("fb_fused_gather_b", || unsafe {
             fb_fused_gather_b(
@@ -1865,13 +1904,16 @@ fn lever3_transpose_test(
                 per_set,
                 b32,
                 w32,
-                cxd.as_ptr(),
-                tilde_xd.as_ptr(),
+                cxd.as_ptr().on(gpu.stream()),
+                tilde_xd.as_ptr().on(gpu.stream()),
                 b_p,
             )
         })?;
         let (mut c_bar, mut tilde_bar) = (card.zeros(n_det), card.zeros(n_det * t));
-        let (c_bar_p, tilde_bar_p) = (write_address(&mut c_bar), write_address(&mut tilde_bar));
+        let (c_bar_p, tilde_bar_p) = (
+            write_address(&mut c_bar, gpu.stream()),
+            write_address(&mut tilde_bar, gpu.stream()),
+        );
         // SAFETY: B̄ width 3 n², c̄ n_det, Φ̃̄ n_det T, apart; atomics alone.
         launch_status("fb_adjoint_combined_gather_b_adjoint", || unsafe {
             fb_adjoint_combined_gather_b_adjoint(
@@ -1887,7 +1929,7 @@ fn lever3_transpose_test(
                 w32,
                 false,
                 true,
-                b_bar_d.as_ptr(),
+                b_bar_d.as_ptr().on(gpu.stream()),
                 c_bar_p,
                 tilde_bar_p,
             )
@@ -1912,13 +1954,13 @@ fn lever3_transpose_test(
         let (phi_x, l2_bar) = (draws(n_det * nn, seed + 11), draws(width * n4, seed + 12));
         let (phi_xd, l2_bar_d) = (card.upload(&phi_x), card.upload(&l2_bar));
         let mut index = card.budget.device::<i32>(0, m * nn);
-        let index_p = write_address(&mut index);
+        let index_p = write_address(&mut index, gpu.stream());
         // SAFETY: the index m n² int32, the links m per words.
         launch_status("fb_fused_pair_index", || unsafe {
             fb_fused_pair_index(raw, n32, m32, links, per_set, index_p)
         })?;
         let mut l2 = card.zeros(width * n4);
-        let l2_p = write_address(&mut l2);
+        let l2_p = write_address(&mut l2, gpu.stream());
         // SAFETY: L2 width n⁴, Φ n_det n², the index m n²; the tile ends within.
         launch_status("fb_fused_gather_l2", || unsafe {
             fb_fused_gather_l2(
@@ -1928,18 +1970,18 @@ fn lever3_transpose_test(
                 m32,
                 links,
                 per_set,
-                index.as_ptr(),
+                index.as_ptr().on(gpu.stream()),
                 links,
                 per_set,
-                index.as_ptr(),
+                index.as_ptr().on(gpu.stream()),
                 b32,
                 w32,
-                phi_xd.as_ptr(),
+                phi_xd.as_ptr().on(gpu.stream()),
                 l2_p,
             )
         })?;
         let mut phi_bar = card.zeros(n_det * nn);
-        let phi_bar_p = write_address(&mut phi_bar);
+        let phi_bar_p = write_address(&mut phi_bar, gpu.stream());
         // SAFETY: L2̄ width n⁴, Φ̄ n_det n², apart; atomics alone.
         launch_status("fb_adjoint_combined_gather_l2_adjoint", || unsafe {
             fb_adjoint_combined_gather_l2_adjoint(
@@ -1955,7 +1997,7 @@ fn lever3_transpose_test(
                 w32,
                 false,
                 false,
-                l2_bar_d.as_ptr(),
+                l2_bar_d.as_ptr().on(gpu.stream()),
                 phi_bar_p,
             )
         })?;
@@ -2037,7 +2079,7 @@ fn rdm3_adjoint_phi(
     let (n_det, m) = (card.n_det(), set.strings().len());
     let rows = out_rows(n, wedge);
     let cols = columns(card, fold);
-    let (links, per_set) = (set.replacements().as_ptr(), per(set));
+    let (links, per_set) = (set.replacements().as_ptr().on(card.gpu.stream()), per(set));
     let (n32, m32, n_det32, t32) = (n as i32, m as i32, n_det as i32, t as i32);
     let (nn32, nn3, rows32) = (nn as i32, 3 * nn as i32, rows as i32);
     let fixed = phi_scratch_len(n, n_det, 0, wedge);
@@ -2078,7 +2120,7 @@ fn rdm3_adjoint_phi(
     stream.zero(&mut no_consume)?;
 
     // The forward's once-a-vector part.
-    let d_p = write_address(&mut d);
+    let d_p = write_address(&mut d, stream);
     // SAFETY: the vector is n_det, D n_det n², over the one set for both
     // spins.
     launch_status("fb_ci_rdm_gather_d", || unsafe {
@@ -2095,21 +2137,24 @@ fn rdm3_adjoint_phi(
             std::ptr::null(),
             0,
             n_det32,
-            vector.as_ptr(),
+            vector.as_ptr().on(stream),
             d_p,
         )
     })?;
-    let (phi_p, plus_p) = (write_address(&mut phi), write_address(&mut plus));
+    let (phi_p, plus_p) = (
+        write_address(&mut phi, stream),
+        write_address(&mut plus, stream),
+    );
     // SAFETY: D and Φ n_det n², Φ⁺ n_det T, apart.
     launch_status("fb_fused_phi", || unsafe {
-        fb_fused_phi(raw, n32, n_det32, d.as_ptr(), phi_p, plus_p)
+        fb_fused_phi(raw, n32, n_det32, d.as_ptr().on(stream), phi_p, plus_p)
     })?;
-    let pairs_p = write_address(&mut pairs_m);
+    let pairs_p = write_address(&mut pairs_m, stream);
     // SAFETY: eri n⁴, the pairs T².
     launch_status("fb_fused_eri_pairs", || unsafe {
-        fb_fused_eri_pairs(raw, n32, eri.as_ptr(), pairs_p)
+        fb_fused_eri_pairs(raw, n32, eri.as_ptr().on(stream), pairs_p)
     })?;
-    let index_p = write_address(index);
+    let index_p = write_address(index, stream);
     // SAFETY: the index m n² int32, the links m per words.
     launch_status("fb_fused_pair_index", || unsafe {
         fb_fused_pair_index(raw, n32, m32, links, per_set, index_p)
@@ -2129,34 +2174,37 @@ fn rdm3_adjoint_phi(
             (&bars[1], &mut x1, &mut fdm2_ca_bar),
             (&bars[2], &mut x2, &mut fdm2_ac_bar),
         ] {
-            let (raw_p, fdm2_p) = (write_address(raw_bar), write_address(fdm2_bar));
+            let (raw_p, fdm2_p) = (
+                write_address(raw_bar, stream),
+                write_address(fdm2_bar, stream),
+            );
             // SAFETY: f3_bar and raw_bar n⁶, fdm2_bar n⁴, all apart.
             launch_status("fb_ci_rdm3_wedge_adjoint", || unsafe {
-                fb_ci_rdm3_wedge_adjoint(raw, n32, f3_bar.as_ptr(), raw_p, fdm2_p)
+                fb_ci_rdm3_wedge_adjoint(raw, n32, f3_bar.as_ptr().on(stream), raw_p, fdm2_p)
             })?;
         }
     }
-    let whole_p = write_address(&mut dm3_whole_bar);
+    let whole_p = write_address(&mut dm3_whole_bar, stream);
     // SAFETY: eri and the fdm2 bars n⁴, dm3_bar and the whole bar n⁶, apart.
     launch_status("fb_ci_rdm3_fdm2_adjoint", || unsafe {
         fb_ci_rdm3_fdm2_adjoint(
             raw,
             n32,
-            eri.as_ptr(),
-            fdm2_ca_bar.as_ptr(),
-            fdm2_ac_bar.as_ptr(),
-            bars[0].as_ptr(),
+            eri.as_ptr().on(stream),
+            fdm2_ca_bar.as_ptr().on(stream),
+            fdm2_ac_bar.as_ptr().on(stream),
+            bars[0].as_ptr().on(stream),
             whole_p,
         )
     })?;
     let first = if wedge {
         rebuild_adjoint(card, &dm3_whole_bar, &mut x0, &mut dm2_bar)?;
         dm2_adjoint(card, &dm2_bar, &mut x0)?;
-        x0.as_ptr()
+        x0.as_ptr().on(stream)
     } else {
-        dm3_whole_bar.as_ptr()
+        dm3_whole_bar.as_ptr().on(stream)
     };
-    let out_bar_p = write_address(&mut out_bar);
+    let out_bar_p = write_address(&mut out_bar, stream);
     // SAFETY: the three bars n⁶ or n² P each, Out̄ 3 n² rows, apart.
     launch_status("fb_adjoint_combined_scatter_adjoint", || unsafe {
         fb_adjoint_combined_scatter_adjoint(
@@ -2165,16 +2213,16 @@ fn rdm3_adjoint_phi(
             3,
             wedge,
             first,
-            x1.as_ptr(),
-            x2.as_ptr(),
+            x1.as_ptr().on(stream),
+            x2.as_ptr().on(stream),
             out_bar_p,
         )
     })?;
 
     let (y, tilde_bar_p, phi_bar_p) = (
-        write_address(vector_bar),
-        write_address(&mut tilde_bar),
-        write_address(&mut d),
+        write_address(vector_bar, stream),
+        write_address(&mut tilde_bar, stream),
+        write_address(&mut d, stream),
     );
     let mut tiles = 0;
     for begin in (0..cols).step_by(width) {
@@ -2184,7 +2232,7 @@ fn rdm3_adjoint_phi(
         let mut lt = part_mut(&mut l2, 0, count * rows);
         let mut b_bar_t = part_mut(&mut b_bar, 0, count * 3 * nn);
         let mut l2_bar_t = part_mut(&mut l2_bar, 0, count * rows);
-        let b_p = write_address(&mut bt);
+        let b_p = write_address(&mut bt, stream);
         // SAFETY: B count 3 n², Φ̃ n_det T, the vector n_det; the columns
         // end within the vector's or the triangle's.
         launch_status("combined_gather_b", || unsafe {
@@ -2198,12 +2246,12 @@ fn rdm3_adjoint_phi(
                 c32,
                 fold.is_some(),
                 true,
-                vector.as_ptr(),
-                tilde.as_ptr(),
+                vector.as_ptr().on(stream),
+                tilde.as_ptr().on(stream),
                 b_p,
             )
         })?;
-        let l2_p = write_address(&mut lt);
+        let l2_p = write_address(&mut lt, stream);
         // SAFETY: L2 count rows, Φ n_det n², the index m n².
         launch_status("combined_gather_l2", || unsafe {
             combined_gather_l2(
@@ -2212,13 +2260,13 @@ fn rdm3_adjoint_phi(
                 m32,
                 links,
                 per_set,
-                index.as_ptr(),
+                index.as_ptr().on(stream),
                 begin32,
                 c32,
                 std::ptr::null(),
                 fold.is_some(),
                 wedge,
-                phi.as_ptr(),
+                phi.as_ptr().on(stream),
                 l2_p,
             )
         })?;
@@ -2285,7 +2333,7 @@ fn rdm3_adjoint_phi(
                 c32,
                 fold.is_some(),
                 true,
-                b_bar_t.as_ptr(),
+                b_bar_t.as_ptr().on(stream),
                 y,
                 tilde_bar_p,
             )
@@ -2305,7 +2353,7 @@ fn rdm3_adjoint_phi(
                 c32,
                 fold.is_some(),
                 wedge,
-                l2_bar_t.as_ptr(),
+                l2_bar_t.as_ptr().on(stream),
                 phi_bar_p,
             )
         })?;
@@ -2333,10 +2381,17 @@ fn rdm3_adjoint_phi(
         OP_T, OP_N, n_det32, t32, t32, 1.0, &tilde_bar, t32, &pairs_m, t32, 0.0, &mut tilde,
         n_det32,
     )?;
-    let d_bar_p = write_address(&mut phi);
+    let d_bar_p = write_address(&mut phi, stream);
     // SAFETY: Φ̄ (D's buffer) and D̄ (Φ's) n_det n², Φ⁺̄ n_det T, apart.
     launch_status("fb_adjoint_combined_phi_adjoint", || unsafe {
-        fb_adjoint_combined_phi_adjoint(raw, n32, n_det32, d.as_ptr(), tilde.as_ptr(), d_bar_p)
+        fb_adjoint_combined_phi_adjoint(
+            raw,
+            n32,
+            n_det32,
+            d.as_ptr().on(stream),
+            tilde.as_ptr().on(stream),
+            d_bar_p,
+        )
     })?;
     // SAFETY: D̄ n_det n², the vector's bar n_det, apart.
     launch_status("fb_adjoint_combined_gather_d_adjoint", || unsafe {
@@ -2349,7 +2404,7 @@ fn rdm3_adjoint_phi(
             per_set,
             links,
             per_set,
-            phi.as_ptr(),
+            phi.as_ptr().on(stream),
             y,
         )
     })?;
@@ -2359,9 +2414,9 @@ fn rdm3_adjoint_phi(
 
     // dm3 from the resummed block, then the integrals' bar.
     let into = if wedge {
-        write_address(&mut packed_dm3)
+        write_address(&mut packed_dm3, stream)
     } else {
-        write_address(&mut dm3)
+        write_address(&mut dm3, stream)
     };
     // SAFETY: Out's dm3 block n² × rows, the target n⁶ or n² P, apart.
     launch_status("combined_scatter", || unsafe {
@@ -2370,7 +2425,7 @@ fn rdm3_adjoint_phi(
             n32,
             1,
             wedge,
-            out_dm3.as_ptr(),
+            out_dm3.as_ptr().on(stream),
             into,
             std::ptr::null_mut(),
             std::ptr::null_mut(),
@@ -2379,22 +2434,22 @@ fn rdm3_adjoint_phi(
     if wedge {
         unpack_dm3(card, &packed_dm3, &mut dm2, &mut dm3)?;
     }
-    let eri_bar_p = write_address(eri_bar);
+    let eri_bar_p = write_address(eri_bar, stream);
     // SAFETY: dm3 n⁶, the fdm2 and the zero consume bars n⁴, eri_bar n⁴.
     launch_status("fb_ci_rdm3_eri_adjoint", || unsafe {
         fb_ci_rdm3_eri_adjoint(
             raw,
             n32,
-            dm3.as_ptr(),
-            fdm2_ca_bar.as_ptr(),
-            fdm2_ac_bar.as_ptr(),
-            no_consume.as_ptr(),
+            dm3.as_ptr().on(stream),
+            fdm2_ca_bar.as_ptr().on(stream),
+            fdm2_ac_bar.as_ptr().on(stream),
+            no_consume.as_ptr().on(stream),
             eri_bar_p,
         )
     })?;
     // SAFETY: the pairs' bar T², eri_bar n⁴, apart.
     launch_status("fb_adjoint_combined_eri_pairs_adjoint", || unsafe {
-        fb_adjoint_combined_eri_pairs_adjoint(raw, n32, pairs_bar.as_ptr(), eri_bar_p)
+        fb_adjoint_combined_eri_pairs_adjoint(raw, n32, pairs_bar.as_ptr().on(stream), eri_bar_p)
     })?;
     Ok(tiles)
 }
@@ -2412,7 +2467,7 @@ fn combined_transpose_test(card: &Card<'_>, which: usize) -> Result<bool> {
     let n = set.n_orbitals();
     let (nn, t, n_det, m) = (n * n, pairs(n), card.n_det(), set.strings().len());
     let rows = wedge_rows(n);
-    let (links, per_set) = (set.replacements().as_ptr(), per(set));
+    let (links, per_set) = (set.replacements().as_ptr().on(card.gpu.stream()), per(set));
     let (n32, m32) = (n as i32, m as i32);
     let norm = |v: &[f64]| dot(v, v).sqrt();
     let seed = 0x4411_0000 + 16 * n as u64 + which as u64;
@@ -2431,7 +2486,7 @@ fn combined_transpose_test(card: &Card<'_>, which: usize) -> Result<bool> {
         let (cxd, tilde_xd, b_bar_d) =
             (card.upload(&cx), card.upload(&tilde_x), card.upload(&b_bar));
         let mut b = card.zeros(width * row);
-        let b_p = write_address(&mut b);
+        let b_p = write_address(&mut b, card.gpu.stream());
         // SAFETY: B width rows, Φ̃ n_det T (read with W alone), c n_det; the
         // columns end within the triangle.
         launch_status("combined_gather_b", || unsafe {
@@ -2445,13 +2500,16 @@ fn combined_transpose_test(card: &Card<'_>, which: usize) -> Result<bool> {
                 w32,
                 true,
                 with_w,
-                cxd.as_ptr(),
-                tilde_xd.as_ptr(),
+                cxd.as_ptr().on(card.gpu.stream()),
+                tilde_xd.as_ptr().on(card.gpu.stream()),
                 b_p,
             )
         })?;
         let (mut c_bar, mut tilde_bar) = (card.zeros(n_det), card.zeros(tilde_x.len()));
-        let (c_bar_p, tilde_bar_p) = (write_address(&mut c_bar), write_address(&mut tilde_bar));
+        let (c_bar_p, tilde_bar_p) = (
+            write_address(&mut c_bar, card.gpu.stream()),
+            write_address(&mut tilde_bar, card.gpu.stream()),
+        );
         // SAFETY: B̄ width rows, c̄ n_det, Φ̃̄ n_det T, apart; atomics alone.
         launch_status("fb_adjoint_combined_gather_b_adjoint", || unsafe {
             fb_adjoint_combined_gather_b_adjoint(
@@ -2467,7 +2525,7 @@ fn combined_transpose_test(card: &Card<'_>, which: usize) -> Result<bool> {
                 w32,
                 true,
                 with_w,
-                b_bar_d.as_ptr(),
+                b_bar_d.as_ptr().on(card.gpu.stream()),
                 c_bar_p,
                 tilde_bar_p,
             )
@@ -2496,13 +2554,13 @@ fn combined_transpose_test(card: &Card<'_>, which: usize) -> Result<bool> {
         let (phi_x, l2_bar) = (draws(n_det * nn, seed), draws(width * rows, seed + 1));
         let (phi_xd, l2_bar_d) = (card.upload(&phi_x), card.upload(&l2_bar));
         let mut index = card.budget.device::<i32>(0, m * nn);
-        let index_p = write_address(&mut index);
+        let index_p = write_address(&mut index, card.gpu.stream());
         // SAFETY: the index m n² int32, the links m per words.
         launch_status("fb_fused_pair_index", || unsafe {
             fb_fused_pair_index(raw, n32, m32, links, per_set, index_p)
         })?;
         let mut l2 = card.zeros(width * rows);
-        let l2_p = write_address(&mut l2);
+        let l2_p = write_address(&mut l2, card.gpu.stream());
         // SAFETY: L2 width P, Φ n_det n², the index m n².
         launch_status("combined_gather_l2", || unsafe {
             combined_gather_l2(
@@ -2511,18 +2569,18 @@ fn combined_transpose_test(card: &Card<'_>, which: usize) -> Result<bool> {
                 m32,
                 links,
                 per_set,
-                index.as_ptr(),
+                index.as_ptr().on(card.gpu.stream()),
                 b32,
                 w32,
                 std::ptr::null(),
                 true,
                 true,
-                phi_xd.as_ptr(),
+                phi_xd.as_ptr().on(card.gpu.stream()),
                 l2_p,
             )
         })?;
         let mut phi_bar = card.zeros(n_det * nn);
-        let phi_bar_p = write_address(&mut phi_bar);
+        let phi_bar_p = write_address(&mut phi_bar, card.gpu.stream());
         // SAFETY: L2̄ width P, Φ̄ n_det n², apart; atomics alone.
         launch_status("fb_adjoint_combined_gather_l2_adjoint", || unsafe {
             fb_adjoint_combined_gather_l2_adjoint(
@@ -2538,7 +2596,7 @@ fn combined_transpose_test(card: &Card<'_>, which: usize) -> Result<bool> {
                 w32,
                 true,
                 true,
-                l2_bar_d.as_ptr(),
+                l2_bar_d.as_ptr().on(card.gpu.stream()),
                 phi_bar_p,
             )
         })?;
@@ -2561,7 +2619,10 @@ fn combined_transpose_test(card: &Card<'_>, which: usize) -> Result<bool> {
     let out_d = card.upload(&out_x);
     let bars_d: Vec<_> = bars.iter().map(|b| card.upload(b)).collect();
     let mut xs: Vec<_> = (0..blocks).map(|_| card.zeros(packed)).collect();
-    let ptrs: Vec<*mut f64> = xs.iter_mut().map(write_address).collect();
+    let ptrs: Vec<*mut f64> = xs
+        .iter_mut()
+        .map(|x| write_address(x, card.gpu.stream()))
+        .collect();
     let at = |i: usize| ptrs.get(i).copied().unwrap_or(std::ptr::null_mut());
     // SAFETY: Out blocks n² P, each target n² P, apart.
     launch_status("combined_scatter", || unsafe {
@@ -2570,15 +2631,19 @@ fn combined_transpose_test(card: &Card<'_>, which: usize) -> Result<bool> {
             n32,
             blocks as i32,
             true,
-            out_d.as_ptr(),
+            out_d.as_ptr().on(card.gpu.stream()),
             at(0),
             at(1),
             at(2),
         )
     })?;
     let mut out_bar = card.zeros(blocks * nn * rows);
-    let out_bar_p = write_address(&mut out_bar);
-    let bar_at = |i: usize| bars_d.get(i).map_or(std::ptr::null(), |b| b.as_ptr());
+    let out_bar_p = write_address(&mut out_bar, card.gpu.stream());
+    let bar_at = |i: usize| {
+        bars_d
+            .get(i)
+            .map_or(std::ptr::null(), |b| b.as_ptr().on(card.gpu.stream()))
+    };
     // SAFETY: the bars n² P each, Out̄ blocks n² P, apart.
     launch_status("fb_adjoint_combined_scatter_adjoint", || unsafe {
         fb_adjoint_combined_scatter_adjoint(
@@ -2691,7 +2756,7 @@ fn trans_rdm3_adjoint_phi(
     let (n_det, m) = (card.n_det(), set.strings().len());
     let rows = out_rows(n, wedge);
     let cols = columns(card, fold);
-    let (links, per_set) = (set.replacements().as_ptr(), per(set));
+    let (links, per_set) = (set.replacements().as_ptr().on(card.gpu.stream()), per(set));
     let (n32, m32, n_det32) = (n as i32, m as i32, n_det as i32);
     let (nn32, rows32) = (nn as i32, rows as i32);
     let fixed = trans_phi_scratch_len(n, n_det, 0, wedge);
@@ -2714,7 +2779,7 @@ fn trans_rdm3_adjoint_phi(
     stream.zero(bra_bar)?;
     stream.zero(ket_bar)?;
     stream.zero(&mut d)?;
-    let d_p = write_address(&mut d);
+    let d_p = write_address(&mut d, stream);
     // SAFETY: the bra is n_det, D n_det n², over the one set for both spins.
     launch_status("fb_ci_rdm_gather_d", || unsafe {
         fb_ci_rdm_gather_d(
@@ -2730,16 +2795,19 @@ fn trans_rdm3_adjoint_phi(
             std::ptr::null(),
             0,
             n_det32,
-            bra.as_ptr(),
+            bra.as_ptr().on(stream),
             d_p,
         )
     })?;
-    let (phi_p, plus_p) = (write_address(&mut phi), write_address(&mut plus));
+    let (phi_p, plus_p) = (
+        write_address(&mut phi, stream),
+        write_address(&mut plus, stream),
+    );
     // SAFETY: D and Φ n_det n², Φ⁺ n_det T, apart.
     launch_status("fb_fused_phi", || unsafe {
-        fb_fused_phi(raw, n32, n_det32, d.as_ptr(), phi_p, plus_p)
+        fb_fused_phi(raw, n32, n_det32, d.as_ptr().on(stream), phi_p, plus_p)
     })?;
-    let index_p = write_address(index);
+    let index_p = write_address(index, stream);
     // SAFETY: the index m n² int32, the links m per words.
     launch_status("fb_fused_pair_index", || unsafe {
         fb_fused_pair_index(raw, n32, m32, links, per_set, index_p)
@@ -2749,11 +2817,11 @@ fn trans_rdm3_adjoint_phi(
     let first = if wedge {
         rebuild_adjoint(card, dm3_bar, &mut packed_bar, &mut dm2_bar)?;
         dm2_adjoint(card, &dm2_bar, &mut packed_bar)?;
-        packed_bar.as_ptr()
+        packed_bar.as_ptr().on(stream)
     } else {
-        dm3_bar.as_ptr()
+        dm3_bar.as_ptr().on(stream)
     };
-    let out_bar_p = write_address(&mut out_bar);
+    let out_bar_p = write_address(&mut out_bar, stream);
     // SAFETY: the bar n⁶ or n² P, Out̄ n² rows, apart; one block.
     launch_status("fb_adjoint_combined_scatter_adjoint", || unsafe {
         fb_adjoint_combined_scatter_adjoint(
@@ -2769,9 +2837,9 @@ fn trans_rdm3_adjoint_phi(
     })?;
 
     let (bra_y, ket_y, phi_bar_p) = (
-        write_address(bra_bar),
-        write_address(ket_bar),
-        write_address(&mut d),
+        write_address(bra_bar, stream),
+        write_address(ket_bar, stream),
+        write_address(&mut d, stream),
     );
     let mut tiles = 0;
     for begin in (0..cols).step_by(width) {
@@ -2781,7 +2849,7 @@ fn trans_rdm3_adjoint_phi(
         let mut lt = part_mut(&mut l2, 0, count * rows);
         let mut r_bar_t = part_mut(&mut r_bar, 0, count * nn);
         let mut l2_bar_t = part_mut(&mut l2_bar, 0, count * rows);
-        let r_p = write_address(&mut rt);
+        let r_p = write_address(&mut rt, stream);
         // SAFETY: R count n², the ket n_det; no W, so no Φ̃ is read.
         launch_status("combined_gather_b", || unsafe {
             combined_gather_b(
@@ -2794,12 +2862,12 @@ fn trans_rdm3_adjoint_phi(
                 c32,
                 fold.is_some(),
                 false,
-                ket.as_ptr(),
+                ket.as_ptr().on(stream),
                 std::ptr::null(),
                 r_p,
             )
         })?;
-        let l2_p = write_address(&mut lt);
+        let l2_p = write_address(&mut lt, stream);
         // SAFETY: L2 count rows, the bra's Φ n_det n², the index m n².
         launch_status("combined_gather_l2", || unsafe {
             combined_gather_l2(
@@ -2808,13 +2876,13 @@ fn trans_rdm3_adjoint_phi(
                 m32,
                 links,
                 per_set,
-                index.as_ptr(),
+                index.as_ptr().on(stream),
                 begin32,
                 c32,
                 std::ptr::null(),
                 fold.is_some(),
                 wedge,
-                phi.as_ptr(),
+                phi.as_ptr().on(stream),
                 l2_p,
             )
         })?;
@@ -2864,7 +2932,7 @@ fn trans_rdm3_adjoint_phi(
                 c32,
                 fold.is_some(),
                 false,
-                r_bar_t.as_ptr(),
+                r_bar_t.as_ptr().on(stream),
                 ket_y,
                 std::ptr::null_mut(),
             )
@@ -2884,16 +2952,23 @@ fn trans_rdm3_adjoint_phi(
                 c32,
                 fold.is_some(),
                 wedge,
-                l2_bar_t.as_ptr(),
+                l2_bar_t.as_ptr().on(stream),
                 phi_bar_p,
             )
         })?;
         tiles += 1;
     }
-    let d_bar_p = write_address(&mut phi);
+    let d_bar_p = write_address(&mut phi, stream);
     // SAFETY: Φ̄ (D's buffer) and D̄ (Φ's) n_det n², apart; no Φ⁺̄.
     launch_status("fb_adjoint_combined_phi_adjoint", || unsafe {
-        fb_adjoint_combined_phi_adjoint(raw, n32, n_det32, d.as_ptr(), std::ptr::null(), d_bar_p)
+        fb_adjoint_combined_phi_adjoint(
+            raw,
+            n32,
+            n_det32,
+            d.as_ptr().on(stream),
+            std::ptr::null(),
+            d_bar_p,
+        )
     })?;
     // SAFETY: D̄ n_det n², the bra's bar n_det, apart.
     launch_status("fb_adjoint_combined_gather_d_adjoint", || unsafe {
@@ -2906,7 +2981,7 @@ fn trans_rdm3_adjoint_phi(
             per_set,
             links,
             per_set,
-            phi.as_ptr(),
+            phi.as_ptr().on(stream),
             bra_y,
         )
     })?;
