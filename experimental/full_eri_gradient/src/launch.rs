@@ -397,9 +397,9 @@ fn scatter_pass<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
     }
     let len = tables.len();
     let uploaded = stream.upload(&mut part_mut(tables_dev, 0, len), tables)?;
-    let bra_view = view((la, lb), n_brec, bra);
-    let ket_view = view((lc, ld), n_krec, ket);
-    let t = tables_dev.as_ptr();
+    let bra_view = view(stream, (la, lb), n_brec, bra);
+    let ket_view = view(stream, (lc, ld), n_krec, ket);
+    let t = tables_dev.as_ptr().on(stream);
     let _current = ScopedDevice::new(stream.physical());
     // SAFETY: each view's thirteen fields are runs of n_rec doubles inside
     // its records (the contracts, each count a positive i32, so the casts
@@ -431,13 +431,13 @@ fn scatter_pass<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
             t.wrapping_add(PAIR_FIELDS * (n_bpair + n_kpair)),
             t.wrapping_add(PAIR_FIELDS * (n_bpair + n_kpair) + TASK_FIELDS * n_task),
             n_ao as i32,
-            pidx.dev.as_ptr(),
+            pidx.dev.as_ptr().on(stream),
             tile.rows.start as i32,
             tile.rows.len() as i32,
             tile.cols.start as i32,
             tile.cols.len() as i32,
             pass.scale,
-            write_address(out),
+            write_address(out, stream),
         )
     };
     launch_status(&format!("{kernel} ({la}, {lb} | {lc}, {ld})"), launch)?;
@@ -449,11 +449,12 @@ fn scatter_pass<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
 /// thirteen fields pointed into `records`, every other pointer null. The
 /// pointers are formed, never read, here.
 fn view(
+    stream: &Stream,
     (la, lb): (i32, i32),
     n_rec: usize,
     records: &impl DeviceSlice<f64>,
 ) -> fb_primitive_pair_class_view {
-    let rec = records.as_ptr();
+    let rec = records.as_ptr().on(stream);
     let field = |k: usize| rec.wrapping_add(k * n_rec);
     fb_primitive_pair_class_view {
         la,

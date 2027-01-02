@@ -64,6 +64,7 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::flow::{
     Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
+    WriteScratch,
 };
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager, PassSize};
 use fb_mcscf::fock::{self, Matrices};
@@ -1218,7 +1219,7 @@ impl Step<Run> for InnerS {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

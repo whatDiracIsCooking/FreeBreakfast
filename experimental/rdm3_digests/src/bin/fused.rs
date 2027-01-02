@@ -192,12 +192,12 @@ fn build(
     let count = set.strings().len();
     let n_det = count * count;
     let links = set.replacements();
-    let (links, per) = (links.as_ptr(), per(set));
+    let (links, per) = (links.as_ptr().on(stream), per(set));
     let (n32, n_det32, count32) = (n as i32, n_det as i32, count as i32);
 
     // Once a vector: D, then Φ and Φ⁺, the integrals' pairs, Φ̃.
     stream.zero(&mut s.d)?;
-    let d = write_address(&mut s.d);
+    let d = write_address(&mut s.d, stream);
     // SAFETY: d holds n_det n² doubles, c the vector over the one set
     // (α = β); the kernel skips a link outside its set.
     launched("fb_ci_rdm_gather_d", || unsafe {
@@ -214,21 +214,24 @@ fn build(
             std::ptr::null(),
             0,
             n_det32,
-            c.as_ptr(),
+            c.as_ptr().on(stream),
             d,
         )
     })?;
-    let (phi, phi_plus) = (write_address(&mut s.phi), write_address(&mut s.phi_plus));
+    let (phi, phi_plus) = (
+        write_address(&mut s.phi, stream),
+        write_address(&mut s.phi_plus, stream),
+    );
     // SAFETY: D is n_det n², Φ n_det n² and Φ⁺ n_det T, all apart.
     launched("fb_fused_phi", || unsafe {
-        fb_fused_phi(raw, n32, n_det32, s.d.as_ptr(), phi, phi_plus)
+        fb_fused_phi(raw, n32, n_det32, s.d.as_ptr().on(stream), phi, phi_plus)
     })?;
-    let pairs_ptr = write_address(&mut s.eri_pairs);
+    let pairs_ptr = write_address(&mut s.eri_pairs, stream);
     // SAFETY: eri is n⁴, the pairs T².
     launched("fb_fused_eri_pairs", || unsafe {
-        fb_fused_eri_pairs(raw, n32, eri.as_ptr(), pairs_ptr)
+        fb_fused_eri_pairs(raw, n32, eri.as_ptr().on(stream), pairs_ptr)
     })?;
-    let index = write_address(&mut s.index);
+    let index = write_address(&mut s.index, stream);
     // SAFETY: the index is count n² int32, the links count per words.
     launched("fb_fused_pair_index", || unsafe {
         fb_fused_pair_index(raw, n32, count32, links, per, index)
@@ -257,7 +260,7 @@ fn build(
         let width = s.width.min(n_det - begin);
         let (begin32, w32) = (begin as i32, width as i32);
         let mut bt = part_mut(&mut s.b, 0, width * 3 * nn);
-        let b = write_address(&mut bt);
+        let b = write_address(&mut bt, stream);
         // SAFETY: B holds width 3 n², Φ̃ n_det T, c n_det; the tile ends
         // at or before n_det.
         launched("fb_fused_gather_b", || unsafe {
@@ -272,13 +275,13 @@ fn build(
                 per,
                 begin32,
                 w32,
-                c.as_ptr(),
-                s.phi_tilde.as_ptr(),
+                c.as_ptr().on(stream),
+                s.phi_tilde.as_ptr().on(stream),
                 b,
             )
         })?;
         let mut lt = part_mut(&mut s.l2, 0, width * n4);
-        let l2 = write_address(&mut lt);
+        let l2 = write_address(&mut lt, stream);
         // SAFETY: L2 holds width n⁴, Φ n_det n², the index count n².
         launched("fb_fused_gather_l2", || unsafe {
             fb_fused_gather_l2(
@@ -288,13 +291,13 @@ fn build(
                 count32,
                 links,
                 per,
-                s.index.as_ptr(),
+                s.index.as_ptr().on(stream),
                 links,
                 per,
-                s.index.as_ptr(),
+                s.index.as_ptr().on(stream),
                 begin32,
                 w32,
-                s.phi.as_ptr(),
+                s.phi.as_ptr().on(stream),
                 l2,
             )
         })?;
@@ -308,17 +311,21 @@ fn build(
     }
 
     let [dm3, f3ca, f3ac] = out;
-    let (dm3_p, ca_p, ac_p) = (write_address(dm3), write_address(f3ca), write_address(f3ac));
+    let (dm3_p, ca_p, ac_p) = (
+        write_address(dm3, stream),
+        write_address(f3ca, stream),
+        write_address(f3ac, stream),
+    );
     // SAFETY: Out is 3 n⁶, each output n⁶, all apart.
     launched("fb_fused_scatter", || unsafe {
-        fb_fused_scatter(raw, n32, s.acc.as_ptr(), dm3_p, ca_p, ac_p)
+        fb_fused_scatter(raw, n32, s.acc.as_ptr().on(stream), dm3_p, ca_p, ac_p)
     })?;
     // fb-ci's fdm2 and wedge, per order, as rdm3 runs them.
-    let fdm2 = write_address(&mut s.fdm2);
+    let fdm2 = write_address(&mut s.fdm2, stream);
     for (ac, f3) in [(false, ca_p), (true, ac_p)] {
         // SAFETY: eri n⁴, dm3 n⁶, fdm2 n⁴, f3 n⁶, apart.
         launched("fb_ci_rdm3_fdm2", || unsafe {
-            fb_ci_rdm3_fdm2(raw, ac, false, n32, eri.as_ptr(), dm3_p, fdm2)
+            fb_ci_rdm3_fdm2(raw, ac, false, n32, eri.as_ptr().on(stream), dm3_p, fdm2)
         })?;
         // SAFETY: fdm2 n⁴, f3 n⁶, apart.
         launched("fb_ci_rdm3_wedge", || unsafe {

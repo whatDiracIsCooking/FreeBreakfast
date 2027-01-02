@@ -53,12 +53,13 @@ use fb_core_gpu::budget::{
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Pending, part, part_mut, wwr_blas_operation};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, ScopeTime, Slot, Step, StepStreams,
-    View,
+    View, WriteScratch,
 };
 use fb_core_gpu::scope;
 use fb_derivative_pass_share::{Aux, Bra, CELL_FIELDS, aux_records, bra_records, cells, seed};
 use fb_integrals::df_eri::{
-    Bases, Columns, CoulombPair, EriDims, EriManager, PassSize, Past, ResidentScratch, RunDensity, Store,
+    Bases, Columns, CoulombPair, EriDims, EriManager, PassSize, Past, ResidentScratch, RunDensity,
+    Store,
 };
 use fb_integrals_sys::three_center_gradient_class;
 
@@ -244,7 +245,7 @@ impl Step<Run> for EriS {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
@@ -488,7 +489,7 @@ impl Step<Run> for PassS {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

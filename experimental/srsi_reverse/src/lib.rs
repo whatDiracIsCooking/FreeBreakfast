@@ -479,28 +479,37 @@ pub fn terms(
             sums.len()
         )));
     }
-    let (a_terms, y_terms) = (write_address(a_terms), write_address(y_terms));
-    let (w, delta) = (write_address(w), write_address(delta));
-    let (dots, sums) = (write_address(dots), write_address(sums));
-    let stream = gpu.stream().raw();
+    let (a_terms, y_terms) = (
+        write_address(a_terms, gpu.stream()),
+        write_address(y_terms, gpu.stream()),
+    );
+    let (w, delta) = (
+        write_address(w, gpu.stream()),
+        write_address(delta, gpu.stream()),
+    );
+    let (dots, sums) = (
+        write_address(dots, gpu.stream()),
+        write_address(sums, gpu.stream()),
+    );
+    let raw = gpu.stream().raw();
     // SAFETY: y holds the batch's direct and exchange rows, ys nbra bras'
     // rows, λ m doubles, ec and ev nc and nv, and a_terms, y_terms, w,
     // delta, dots and sums what the kernels write (each checked above);
     // every dimension fits an i32.
     let launch = || unsafe {
         fb_srsi_terms(
-            stream,
+            raw,
             nb as i32,
             nv as i32,
             nc as i32,
             m as i32,
             b0 as i32,
             nbra as i32,
-            y.as_ptr(),
-            ys.as_ptr(),
-            lambda.as_ptr(),
-            ev.as_ptr(),
-            ec.as_ptr(),
+            y.as_ptr().on(gpu.stream()),
+            ys.as_ptr().on(gpu.stream()),
+            lambda.as_ptr().on(gpu.stream()),
+            ev.as_ptr().on(gpu.stream()),
+            ec.as_ptr().on(gpu.stream()),
             a_terms,
             y_terms,
             w,
@@ -556,23 +565,26 @@ pub fn finish(
             out.len()
         )));
     }
-    let (partials, out) = (write_address(partials), write_address(out));
-    let stream = gpu.stream().raw();
+    let (partials, out) = (
+        write_address(partials, gpu.stream()),
+        write_address(out, gpu.stream()),
+    );
+    let raw = gpu.stream().raw();
     // SAFETY: y holds the batch's direct and exchange rows, λ m doubles,
     // ec and ev nc and nv, partials and out what the kernel writes (each
     // checked above); every dimension fits an i32.
     let launch = || unsafe {
         fb_srsi_finish(
-            stream,
+            raw,
             nb as i32,
             nv as i32,
             nc as i32,
             m as i32,
             b0 as i32,
-            y.as_ptr(),
-            lambda.as_ptr(),
-            ev.as_ptr(),
-            ec.as_ptr(),
+            y.as_ptr().on(gpu.stream()),
+            lambda.as_ptr().on(gpu.stream()),
+            ev.as_ptr().on(gpu.stream()),
+            ec.as_ptr().on(gpu.stream()),
             i32::from(dead.is_some()),
             dead.unwrap_or(0.0),
             partials,

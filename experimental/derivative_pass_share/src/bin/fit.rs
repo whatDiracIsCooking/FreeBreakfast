@@ -55,11 +55,13 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, ScopeTime, Slot, Step, StepStreams,
-    View,
+    View, WriteScratch,
 };
 use fb_core_gpu::scope;
 use fb_derivative_pass_share::seed;
-use fb_integrals::df_eri::{Bases, Columns, EriDims, EriManager, FitOf, PassSize, Past, ResidentScratch};
+use fb_integrals::df_eri::{
+    Bases, Columns, EriDims, EriManager, FitOf, PassSize, Past, ResidentScratch,
+};
 
 /// The adjoints whose stores share the partner.
 const STORES: usize = 3;
@@ -236,7 +238,7 @@ impl Step<Run> for EriS {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }
@@ -555,7 +557,7 @@ impl Step<Run> for FitS {
         _: &View<'_, Run, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
-        _: &Lease<'_>,
+        _: &WriteScratch<'_>,
     ) -> Status {
         Ok(())
     }

@@ -265,8 +265,12 @@ fn main() -> Result<()> {
             _ => dps_launch_112,
         };
         // form 0 one, 1 d3, 2 d6, 3 floor; adjoint `at` its first slab.
-        let (rec, auxp, cellp) = (bra.rec_f[*c].as_ptr(), ax.dev.as_ptr(), cells_dev.as_ptr());
-        let gam = gamma.as_ptr();
+        let (rec, auxp, cellp) = (
+            bra.rec_f[*c].as_ptr().on(s),
+            ax.dev.as_ptr().on(s),
+            cells_dev.as_ptr().on(s),
+        );
+        let gam = gamma.as_ptr().on(s);
         let launch = |form: i32,
                       n_dens: usize,
                       at: usize,
@@ -293,7 +297,7 @@ fn main() -> Result<()> {
                     auxp,
                     cellp,
                     gam.wrapping_add(at * slab),
-                    write_address(g).wrapping_add(out * n_atom * 3),
+                    write_address(g, s).wrapping_add(out * n_atom * 3),
                 )
             };
             if status != 0 {

@@ -392,7 +392,7 @@ impl<'a> Compressed<'a> {
         c: &impl DeviceSlice<f64>,
         d: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
-        let d = write_address(d);
+        let d = write_address(d, self.card.gpu.stream());
         // SAFETY: the tables are this set's, every index of theirs within
         // the triangle, the pairs and the pivots; `c` is one packed vector
         // and `d` the rows' D, as `apply` cuts them; `d` has no other user
@@ -400,12 +400,16 @@ impl<'a> Compressed<'a> {
         launch_status("fb_sigma_split_gather", || unsafe {
             fb_sigma_split_gather(
                 self.card.gpu.stream().raw(),
-                self.card.strings.replacements().as_ptr(),
+                self.card
+                    .strings
+                    .replacements()
+                    .as_ptr()
+                    .on(self.card.gpu.stream()),
                 self.card.shape().1,
-                self.pivots.as_ptr(),
+                self.pivots.as_ptr().on(self.card.gpu.stream()),
                 begin as i32,
                 count as i32,
-                c.as_ptr(),
+                c.as_ptr().on(self.card.gpu.stream()),
                 d,
             )
         })
@@ -418,23 +422,27 @@ impl<'a> Compressed<'a> {
         g: &impl DeviceSlice<f64>,
         sigma: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
-        let sigma = write_address(sigma);
+        let sigma = write_address(sigma, self.card.gpu.stream());
         // SAFETY: as `gather`'s; `g` is the pivots' rows of G and `sigma` a
         // double a pivot, as `apply` cuts them.
         launch_status("fb_sigma_split_scatter", || unsafe {
             fb_sigma_split_scatter(
                 self.card.gpu.stream().raw(),
-                self.card.strings.replacements().as_ptr(),
+                self.card
+                    .strings
+                    .replacements()
+                    .as_ptr()
+                    .on(self.card.gpu.stream()),
                 self.card.shape().1,
-                self.pivots.as_ptr(),
+                self.pivots.as_ptr().on(self.card.gpu.stream()),
                 self.singlets.dim() as i32,
                 self.card.case.pairs() as i32,
-                self.rows.as_ptr(),
-                self.starts.as_ptr(),
-                self.entries.as_ptr(),
+                self.rows.as_ptr().on(self.card.gpu.stream()),
+                self.starts.as_ptr().on(self.card.gpu.stream()),
+                self.entries.as_ptr().on(self.card.gpu.stream()),
                 crate::E_CORE,
-                c.as_ptr(),
-                g.as_ptr(),
+                c.as_ptr().on(self.card.gpu.stream()),
+                g.as_ptr().on(self.card.gpu.stream()),
                 sigma,
             )
         })
@@ -446,16 +454,16 @@ impl<'a> Compressed<'a> {
         at_pivots: &impl DeviceSlice<f64>,
         sigma: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
-        let sigma = write_address(sigma);
+        let sigma = write_address(sigma, self.card.gpu.stream());
         // SAFETY: as `scatter`'s; `sigma` is one packed vector.
         launch_status("fb_sigma_split_expand", || unsafe {
             fb_sigma_split_expand(
                 self.card.gpu.stream().raw(),
                 self.card.case.dim() as i32,
-                self.rows.as_ptr(),
-                self.starts.as_ptr(),
-                self.entries.as_ptr(),
-                at_pivots.as_ptr(),
+                self.rows.as_ptr().on(self.card.gpu.stream()),
+                self.starts.as_ptr().on(self.card.gpu.stream()),
+                self.entries.as_ptr().on(self.card.gpu.stream()),
+                at_pivots.as_ptr().on(self.card.gpu.stream()),
                 sigma,
             )
         })
