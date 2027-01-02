@@ -153,7 +153,10 @@ impl State {
 #[derive(Clone)]
 pub struct Made {
     pub terms: Terms,
-    /// To the device's end of `degenerate_terms`.
+    /// ⟨Ḃ_i, Λ̇_P⟩ on the same Λ̇ as `terms.pairing`, Ḃ formed an atom at
+    /// a time; empty for today's.
+    pub direct: Vec<f64>,
+    /// To the device's end of `degenerate_terms`, `direct`'s left out.
     pub seconds: f64,
     pub held: u64,
     pub scratch: u64,
@@ -211,7 +214,10 @@ fn layout(s: &State, way: Way, lwork: usize) -> Result<(Spans, Layout, Layout)> 
     };
     let tenants = device.span(tenants);
     // An atom's W^x in the product's place; and the point's own making.
-    let most = product.0.max(3 * bq).max(n_ao * n_ao + n_ao * m);
+    let most = product
+        .0
+        .max(3 * bq + 3 * s.pairs.len())
+        .max(n_ao * n_ao + n_ao * m);
     let work = device.span(most);
     let end = pinned.span(end.max(product.1));
     let (h_info, h_work) = (pinned.span(1), pinned.span(product.2));
@@ -260,6 +266,7 @@ struct Parts {
 struct Shared {
     state: Arc<State>,
     way: Way,
+    floor: f64,
     /// The bus's own, for the solver's size query.
     locks: Arc<Locks>,
 }
@@ -432,11 +439,12 @@ impl Step<Parts> for PairsStep {
         let mut h_info = Some(lease.pinned(GPU0, spans.h_info));
         let mut h_work = lease.pinned(GPU0, spans.h_work);
         let qd = (s.qd.as_ref()).map(|qd| (&s.weights[..], &qd.w[..], Some(&qd.w_dot[..])));
-        let settings = (Batch::Budget, FLOOR, spans.lwork);
+        let settings = (Batch::Budget, shared.floor, spans.lwork);
         let along = (&s.pairs[..], &s.phi[..], &s.split[..], 0.0);
         let stacks = (whole(&h_dot), whole(&b_or_t), whole(&c_dot));
         gpu.stream().sync()?;
         let start = Instant::now();
+        let (mut direct, mut checking) = (Vec::new(), 0.0);
         let terms = match shared.way {
             Way::Today => {
                 let got = degenerate_terms(
@@ -468,6 +476,8 @@ impl Step<Parts> for PairsStep {
                                 run: &mut _| {
                     let narrow = |n: usize| i32::try_from(n).expect("a 32-bit extent");
                     let (count, bqi, ki) = (lambda.len() / bq, narrow(bq), narrow(k));
+                    let base = direct.len();
+                    direct.resize(base + count * k, 0.0);
                     for atom in 0..s.n_atom {
                         let w = &s.w[3 * atom * bq..3 * (atom + 1) * bq];
                         up(gpu, w, run, &mut io)?;
@@ -488,6 +498,38 @@ impl Step<Parts> for PairsStep {
                             &mut rows,
                             ki,
                         )?;
+                        // The check: Ḃ of the atom in W's place, paired whole.
+                        gpu.stream().sync()?;
+                        let check = Instant::now();
+                        let (mut b_x, mut tail) = split_at_mut(run, 3 * bq);
+                        for x in 0..3 {
+                            let t = part(&b_or_t, (3 * atom + x) * m2, m2);
+                            let mut b_i = part_mut(&mut b_x, x * bq, bq);
+                            one_index(gpu, e, &whole(&b_mo), &t, &mut b_i)?;
+                        }
+                        let mut got = part_mut(&mut tail, 0, 3 * count);
+                        gpu.gemm(
+                            OP_T,
+                            OP_N,
+                            3,
+                            narrow(count),
+                            bqi,
+                            1.0,
+                            &b_x,
+                            bqi,
+                            &lambda,
+                            bqi,
+                            0.0,
+                            &mut got,
+                            3,
+                        )?;
+                        let end = io.take().expect("the host end is home");
+                        let end = turn_read!(gpu.stream().download(end, &got)?)?;
+                        for (at, v) in end[..3 * count].iter().enumerate() {
+                            direct[base + at / 3 * k + 3 * atom + at % 3] = *v;
+                        }
+                        io = Some(end);
+                        checking += check.elapsed().as_secs_f64();
                     }
                     Ok(())
                 };
@@ -512,7 +554,8 @@ impl Step<Parts> for PairsStep {
         let [held, scratch, pinned] = spans.bytes.map(|b| b as u64);
         out.made = Some(Made {
             terms,
-            seconds: start.elapsed().as_secs_f64(),
+            seconds: start.elapsed().as_secs_f64() - checking,
+            direct,
             held,
             scratch,
             host: pinned + out.pool_bytes,
@@ -541,14 +584,11 @@ impl Step<Parts> for PairsStep {
     }
 }
 
-/// `[hessian] pc_floor`'s default.
-const FLOOR: f64 = 1e-10;
-
-/// The pairs' part of `state` by `way`, in a plan and a ledger of their own.
+/// The pairs' part of `state` by `way` at `[hessian] pc_floor` `floor`, in a plan and a ledger of their own.
 ///
 /// # Errors
 /// The caps', the plan's budget and its execution.
-pub fn make(state: &Arc<State>, way: Way) -> Result<Made> {
+pub fn make(state: &Arc<State>, way: Way, floor: f64) -> Result<Made> {
     fb_core_gpu::check_library().map_err(Error::config)?;
     let caps = Caps::read(&[0], &[None], None, Backing::Real)?;
     let locks = Arc::new(Locks::new(&[0]));
@@ -558,6 +598,7 @@ pub fn make(state: &Arc<State>, way: Way) -> Result<Made> {
         shared: Shared {
             state: Arc::clone(state),
             way,
+            floor,
             locks,
         },
         eri: Slot::new(),

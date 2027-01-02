@@ -45,6 +45,8 @@ pub struct Terms {
     pub walks: usize,
     /// max |·| of G's two shares, ⟨T, O*_B(Λ̇)⟩ and ⟨W, Λ̇⟩, and of G.
     pub shares: [f64; 3],
+    /// ⟨W_i, Λ̇_P⟩ + ⟨T_i, O*_B(Λ̇_P)⟩, `i + k P`.
+    pub pairing: Vec<f64>,
     /// O*_B's symmetric form against the full one, relative, the largest.
     pub asymmetry: f64,
 }
@@ -517,6 +519,7 @@ where
         let off: Vec<f64> = full.iter().zip(&half).map(|(x, y)| x - y).collect();
         self.out.asymmetry = self.out.asymmetry.max(largest(&off) / largest(&full));
         self.out.shares[0] = self.out.shares[0].max(largest(&share));
+        self.out.pairing.extend(&share);
 
         // The weight slot's share, ⟨ẇ^j, ṗ⟩, ṗ the reading's ∂p/∂δ_P.
         if let Some(w_dot) = self.qd.and_then(|qd| qd.w_dot) {
@@ -565,8 +568,10 @@ where
             self.out.walks += 1;
             let share = read(self.gpu, self.host, &column)?;
             self.out.shares[1] = self.out.shares[1].max(largest(&share));
-            let of = &mut g[batch.start * k..batch.end * k];
-            of.iter_mut().zip(&share).for_each(|(g, s)| *g += s);
+            for of in [&mut *g, &mut self.out.pairing] {
+                let of = &mut of[batch.start * k..batch.end * k];
+                of.iter_mut().zip(&share).for_each(|(g, s)| *g += s);
+            }
         }
         self.out.shares[2] = largest(g);
         Ok(())

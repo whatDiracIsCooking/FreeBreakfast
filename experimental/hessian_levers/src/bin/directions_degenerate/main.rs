@@ -3,8 +3,10 @@
 //!
 //! `directions_degenerate [--scratch <dir>]`: skew H₂CO in cc-pVDZ at one
 //! root and at a QD state with a weight slot, four forced pairs and seeded
-//! stacks, today's function against the copy at 1, 2, 3 and 4 pairs a
-//! walk. Exits 1 past the bar.
+//! stacks, today's function against itself and against the copy at 1, 2, 3
+//! and 4 pairs a walk. Exits 1 past the bar. A last case at the QD state
+//! takes `pc_floor`'s default, where the product's own round-off is near
+//! the bar; it is printed and holds no bar but the pairing's.
 
 #![allow(
     clippy::disallowed_macros,
@@ -28,6 +30,12 @@ use step::{Made, State, Way, make};
 
 /// The part against today's, of today's largest element.
 const BAR: f64 = 1e-10;
+/// The pairing on one Λ̇ against ⟨Ḃ, Λ̇⟩, of the largest element: round-off.
+const PAIRING_BAR: f64 = 1e-12;
+/// `[hessian] pc_floor`'s default, and the floor
+/// `nevpt2_pc_qd_degenerate_weight_slot_device.rs` takes at a QD state.
+const DEFAULT_FLOOR: f64 = 1e-10;
+const QD_FLOOR: f64 = 3e-7;
 
 /// `len` doubles in [−1, 1) by splitmix64, `fb_core::testing::Seeded`'s
 /// recurrence, which a build without its test feature does not have.
@@ -66,22 +74,37 @@ fn row(case: &str, variant: String, made: &Made, error: Option<f64>) -> Row {
     }
 }
 
-/// One case: today's, then every batch width.
-fn measure(case: &str, state: &Arc<State>) -> Result<Vec<Row>> {
-    let today = make(state, Way::Today)?;
+/// One case: today's twice, then the batch widths; whether the pairing held.
+fn measure(
+    case: &str,
+    state: &Arc<State>,
+    floor: f64,
+    widths: &[usize],
+) -> Result<(Vec<Row>, bool)> {
+    let today = make(state, Way::Today, floor)?;
+    let again = make(state, Way::Today, floor)?;
+    let noise = relative(&again.terms.part, &today.terms.part);
     println!(
         "{case}: pairs {:?}, the part's largest element {:.3e}, the energy read {:.6} Ha",
         state.pairs,
         max_abs(&today.terms.part),
         today.terms.rotation_shift
     );
-    let mut rows = vec![row(case, "today".into(), &today, None)];
-    for b in 1..=state.pairs.len() {
-        let made = make(state, Way::Batch(b))?;
+    println!("{case}: today's against itself {noise:.1e}");
+    let mut rows = vec![
+        row(case, "today".into(), &today, None),
+        row(case, "today, again".into(), &again, None),
+    ];
+    rows[1].error = Some(noise);
+    let mut held = true;
+    for &b in widths {
+        let made = make(state, Way::Batch(b), floor)?;
         let t = &made.terms;
         let error = relative(&t.part, &today.terms.part);
+        let pairing = relative(&t.pairing, &made.direct);
+        held &= pairing <= PAIRING_BAR;
         println!(
-            "{case}, {b} a walk: {error:.1e}; the largest ⟨T, O*_B(Λ̇)⟩ {:.2e}, ⟨W, Λ̇⟩ {:.2e}, \
+            "{case}, {b} a walk: {error:.1e}; on one Λ̇ {pairing:.1e}; the largest ⟨T, O*_B(Λ̇)⟩ {:.2e}, ⟨W, Λ̇⟩ {:.2e}, \
              G {:.2e}; O*_B's symmetric form off by {:.1e}; the energy read off by {:.1e} Ha",
             t.shares[0],
             t.shares[1],
@@ -91,13 +114,16 @@ fn measure(case: &str, state: &Arc<State>) -> Result<Vec<Row>> {
         );
         rows.push(row(case, format!("{b} a walk"), &made, Some(error)));
     }
-    Ok(rows)
+    Ok((rows, held))
 }
 
 /// The acceptance's runs; whether every bar held.
 fn accept(scratch: &Path) -> Result<bool> {
-    let mut rows = Vec::new();
-    for (roots, case) in [(1, "H₂CO, PC, one root"), (3, "H₂CO, PC-QD, three roots")] {
+    let (mut rows, mut good) = (Vec::new(), true);
+    for (roots, case, floor) in [
+        (1, "H₂CO, PC, one root", DEFAULT_FLOOR),
+        (3, "H₂CO, PC-QD, three roots", QD_FLOOR),
+    ] {
         let reference = converge(&Spec::nevpt2(roots), scratch)?;
         let m = reference.n_ao;
         // Two of virtuals that share an orbital, one apart from them, and
@@ -106,12 +132,20 @@ fn accept(scratch: &Path) -> Result<bool> {
         let state = Arc::new(State::new(&reference, &pairs)?);
         if rows.is_empty() {
             // Once untimed: the kernels' and the BLAS's first use.
-            make(&state, Way::Batch(1))?;
+            make(&state, Way::Batch(1), floor)?;
         }
-        rows.extend(measure(case, &state)?);
+        let (got, held) = measure(case, &state, floor, &[1, 2, 3, 4])?;
+        good &= held && got.iter().all(|r| r.error.is_none_or(|e| e <= BAR));
+        rows.extend(got);
+        if roots > 1 {
+            let case = "H₂CO, PC-QD, three roots, `pc_floor` 1e-10";
+            let (got, held) = measure(case, &state, DEFAULT_FLOOR, &[1])?;
+            good &= held;
+            rows.extend(got);
+        }
     }
     println!("\n{}\n\n{}", provenance()?, table(&rows));
-    Ok(rows.iter().all(|r| r.error.is_none_or(|e| e <= BAR)))
+    Ok(good)
 }
 
 fn main() {
