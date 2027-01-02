@@ -6,7 +6,8 @@
 //! stacks, today's function against itself and against the copy at 1, 2, 3
 //! and 4 pairs a walk. Exits 1 past the bar. A last case at the QD state
 //! takes `pc_floor`'s default, where the product's own round-off is near
-//! the bar; it is printed and holds no bar but the pairing's.
+//! the bar; it is printed and holds no bar but the pairing's. `--probe`
+//! looks at that case instead: one product called again at fixed inputs.
 
 #![allow(
     clippy::disallowed_macros,
@@ -14,6 +15,7 @@
     reason = "a prototype's own plans and host arrays; it reads its results back"
 )]
 
+mod probe;
 mod step;
 mod terms;
 #[path = "../directions/transform.rs"]
@@ -26,7 +28,7 @@ use fb_core::error_handling::Result;
 use fb_core::primitives::max_abs;
 use fb_hessian_levers::{Row, Spec, converge, provenance, scratch_directory, table};
 
-use step::{Made, State, Way, make};
+use step::{Made, State, Way, make, make_beside};
 
 /// The part against today's, of today's largest element.
 const BAR: f64 = 1e-10;
@@ -148,17 +150,39 @@ fn accept(scratch: &Path) -> Result<bool> {
     Ok(good)
 }
 
+/// Why the QD state at the default floor misses: [`probe`]'s products.
+fn look(scratch: &Path) -> Result<bool> {
+    println!("{}", provenance()?);
+    for roots in [1, 3] {
+        let reference = converge(&Spec::nevpt2(roots), scratch)?;
+        let m = reference.n_ao;
+        let pairs = [[m - 1, m - 2], [m - 2, m - 5], [m - 7, m - 9], [4, 3]];
+        let state = Arc::new(State::new(&reference, &pairs)?);
+        println!("\n{roots} root(s), floor {DEFAULT_FLOOR:e}");
+        let other = make(&state, Way::Point, DEFAULT_FLOOR)?.b_mo;
+        make_beside(&state, Way::Probe, DEFAULT_FLOOR, other)?;
+    }
+    Ok(true)
+}
+
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let probing = args.first().is_some_and(|a| a == "--probe");
+    if probing {
+        args.remove(0);
+    }
     let scratch = match &args[..] {
         [] => None,
         [flag, dir] if flag == "--scratch" => Some(PathBuf::from(dir)),
         _ => {
-            eprintln!("usage: directions_degenerate [--scratch <dir>]");
+            eprintln!("usage: directions_degenerate [--probe] [--scratch <dir>]");
             std::process::exit(2);
         }
     };
-    match scratch_directory(scratch).and_then(|dir| accept(&dir)) {
+    match scratch_directory(scratch).and_then(|dir| match probing {
+        true => look(&dir),
+        false => accept(&dir),
+    }) {
         Ok(true) => println!("every difference within its bar"),
         Ok(false) => {
             println!("a difference is past its bar");
