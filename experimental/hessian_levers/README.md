@@ -122,3 +122,9 @@ rest. The bars are set by analysis:
 | The energy of T1 and T2 over B is the CCSD's | DF-CCSD | 1e-8 Ha | at most one 1e-9 update apart |
 | The CI rows are orthonormal | CASSCF, NEVPT2 | 1e-10 | round-off |
 | ⟨c\|H\|c⟩ of each root is its energy | CASSCF, NEVPT2 | 1e-9 Ha | the same C and c: round-off |
+
+One run on the RTX 3080 at eaf15cf8a (2027-01-02) passed all 25 checks.
+The largest differences were 2.2e-14 (CᵀSC), 2.1e-11 Ha (the RHF energy,
+first order as expected), 1.0e-15 Ha (the MP2 pair sum), 3.6e-16 Ha (the
+CCSD energy), 8.9e-16 (the CI rows) and 7.1e-14 Ha (a root's energy). Each
+of the six runs took under 0.3 s.
