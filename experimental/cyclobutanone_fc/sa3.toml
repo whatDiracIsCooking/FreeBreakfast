@@ -1,0 +1,21 @@
+# The SA3-CASSCF(8,8)/aug-cc-pVDZ reference of cyclobutanone: 3 singlets at
+# equal weights, from the orbitals and CI of start_sa3/ (README.md, "The
+# active space"). No `active`: the start's own columns [15, 23) are it.
+input = "start_sa3"
+output = "runs/sa3"
+
+[molecule]
+xyz = "cyclobutanone.xyz"
+
+[basis]
+name = "aug-cc-pvdz"
+
+[eri]
+aux_basis = "aug-cc-pvdz-jkfit"
+
+[casscf]
+ncas = 8
+nelecas = 8
+nroots = 3
+start = "input"
+conv_tol_grad = 1e-8   # the PT2 is first order in the reference's error
