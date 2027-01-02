@@ -17,7 +17,7 @@ use fb_mcscf::fock::Matrices;
 use fb_mcscf::gradient::MoAdjoint;
 use fb_mcscf::sa_terms;
 use fb_mrpt::functional::Functional;
-use fb_mrpt::nevpt2::hessian::{RotationTerms, mixing_step, rotation_terms};
+use fb_mrpt::nevpt2::hessian::{RotationTerms, mixing_step, rotation_terms, rotation_x};
 
 use super::tenants::{LAbTenants, WEIGHTS, copy_up};
 use crate::bus::Shared;
@@ -34,6 +34,8 @@ pub(super) struct Turn<'s, 'p, 'l, 'h, 'b, D> {
     pub(super) h_bar: &'s mut DeviceScratch<'l, f64>,
     /// The adjoint's Λ on gpu0.
     pub(super) lambda: &'s mut DeviceScratch<'l, f64>,
+    /// The coordinates' X(t) at the adjoint, on gpu0.
+    pub(super) x_t: &'s mut DeviceScratch<'l, f64>,
     /// The copies' host end.
     pub(super) io: &'s mut Option<PinnedScratch<'h, f64>>,
     /// B's host end.
@@ -44,14 +46,15 @@ pub(super) struct Turn<'s, 'p, 'l, 'h, 'b, D> {
     pub(super) work: &'s mut D,
 }
 
-/// τκ, κκ and the κ_oo rows ([`rotation_terms`]) at an MO `adjoint`.
+/// τκ, κκ and the κ_oo rows ([`rotation_terms`]) at an MO `adjoint`, over
+/// the coordinates' X(t) there ([`rotation_x`]), filled first.
 ///
 /// The adjoint is the Lagrangian's or a coupling pair's, its h̄ and Λ up
 /// into `at`'s `h_bar` and `lambda` through the host ends `io` and
 /// `b_end`, each home again after, over the coordinates' stacks.
 ///
 /// # Errors
-/// An upload's or [`rotation_terms`]' failure.
+/// An upload's, [`rotation_x`]'s or [`rotation_terms`]' failure.
 ///
 /// # Panics
 /// If a host end is not home: an earlier copy failed and took it.
@@ -65,18 +68,22 @@ pub(super) fn rotation<D: DeviceSliceMut<f64>>(
     adjoint: &MoAdjoint<'_>,
     at: Turn<'_, '_, '_, '_, '_, D>,
 ) -> Result<RotationTerms> {
-    let (h_bar, lambda) = (at.h_bar, at.lambda);
+    let (h_bar, lambda, x_t) = (at.h_bar, at.lambda, at.x_t);
     let m2 = f.n_mo() * f.n_mo();
     let host = at.io.take().expect("the copies' host end is home");
     *at.io = Some(copy_up(held, host, adjoint.h_bar, h_bar)?);
     let host = at.b_end.take().expect("B's host end is home");
     *at.b_end = Some(copy_up(held, host, adjoint.lambda.1, lambda)?);
+    let gpu = held.gpu(GPU0);
+    let adjoint = (part(&*h_bar, 0, m2), part(&*lambda, 0, f.counts.aux * m2));
+    let (h_dot, b_dot, kappa, kappa_nr) = at.stacks;
+    rotation_x(gpu, f, adjoint.0, adjoint.1, h_dot, b_dot, x_t)?;
     rotation_terms(
-        held.gpu(GPU0),
+        gpu,
         f,
         at.point_mo,
-        (part(&*h_bar, 0, m2), part(&*lambda, 0, f.counts.aux * m2)),
-        at.stacks,
+        adjoint,
+        (part(&*x_t, 0, h_dot.len()), kappa, kappa_nr),
         at.end,
         at.work,
     )

@@ -70,7 +70,7 @@ use fb_recipes::harmonic::cubic::{sum_rule, symmetrize};
 
 use crate::functional::Functional;
 use crate::nevpt2::adjoint::read;
-use crate::nevpt2::hessian::{RotationTerms, rotation_scratch, rotation_terms};
+use crate::nevpt2::hessian::{RotationTerms, rotation_scratch, rotation_terms, rotation_x};
 use crate::nevpt2::hessian_product::{phi_tangent, phi_tangent_scratch};
 use crate::zc;
 
@@ -170,8 +170,8 @@ where
 /// over `n` coordinates at `f`'s shape over the sigma `sigma` lays out.
 ///
 /// They are the largest of [`zc::adjoint_scratch`]'s at one root,
-/// [`phi_tangent_scratch`]'s and [`rotation_scratch`]'s, and the product's
-/// `n²` pairing and c·y^c.
+/// [`phi_tangent_scratch`]'s and [`rotation_scratch`]'s beside the
+/// coordinates' X(t), `n n_mo²`, and the product's `n²` pairing and c·y^c.
 ///
 /// ```
 /// use fb_ci::sigma::SigmaSpans;
@@ -194,8 +194,13 @@ pub fn phi_parts_scratch(f: &Functional, sigma: &SigmaSpans, n: usize) -> (usize
     let adjoint = zc::adjoint_scratch(f, 1, sigma);
     let tangent = phi_tangent_scratch(f, sigma);
     let rotation = rotation_scratch(f, n);
+    let x_t = n * f.n_mo() * f.n_mo();
     (
-        adjoint.0.max(tangent.0).max(rotation.0).max(n * n + 1),
+        adjoint
+            .0
+            .max(tangent.0)
+            .max(x_t + rotation.0)
+            .max(n * n + 1),
         adjoint.1.max(tangent.1).max(rotation.1).max(n * n),
         adjoint.2.max(tangent.2),
     )
@@ -428,7 +433,8 @@ impl Line<'_> {
     }
 
     /// τκ and κκ over the coordinates, [`rotation_terms`] at Φ's adjoint
-    /// `(h_bar, lambda)`.
+    /// `(h_bar, lambda)`, their X(t) by [`rotation_x`] at the scratch's
+    /// start.
     #[track_caller]
     fn rotation_cross<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &self,
@@ -447,14 +453,17 @@ impl Line<'_> {
             ..
         } = *self;
         let (m2, ml) = (h_bar.len(), lambda.len());
+        let adjoint = (part(h_bar, 0, m2), part(lambda, 0, ml));
+        let (mut x_t, mut rest) = split_at_mut(&mut *ends.scratch, h_dot.len());
+        rotation_x(gpu, f, adjoint.0, adjoint.1, h_dot, b_dot, &mut x_t)?;
         rotation_terms(
             gpu,
             f,
             point,
-            (part(h_bar, 0, m2), part(lambda, 0, ml)),
-            (h_dot, b_dot, kappa, kappa_nr),
+            adjoint,
+            (part(&x_t, 0, h_dot.len()), kappa, kappa_nr),
             &mut *ends.host,
-            &mut *ends.scratch,
+            &mut rest,
         )
     }
 

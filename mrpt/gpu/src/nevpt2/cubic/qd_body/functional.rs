@@ -130,7 +130,9 @@ impl Spans {
         let rotation = rotation_scratch(f, n, roots);
         let adjoint = zc::adjoint_scratch(f, roots, sigma);
         let tangent = qd_phi_tangent_scratch(f, sigma, roots);
+        // The Hessian's rotation terms' beside the coordinates' X(t).
         let cross = hessian_rotation_scratch(f, n);
+        let cross = (n * m2 + cross.0, cross.1);
         let device_len = [second.0, rotation.0, adjoint.0, tangent.0, cross.0, n * n]
             .into_iter()
             .fold(0, usize::max);
@@ -639,7 +641,8 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Line<'_, '_, '_, '_, H> {
     }
 
     /// Φ^SA's adjoint at `z` by [`zc::adjoint`], its τκ and κκ by
-    /// [`hessian::rotation_terms`], which it returns, and the product's Λ̇
+    /// [`hessian::rotation_terms`] over [`hessian::rotation_x`]'s X(t) at
+    /// the scratch's start, which it returns, and the product's Λ̇
     /// and ẏ along every t_B by [`qd_phi_tangent`], `u` the generator
     /// tangents.
     #[track_caller]
@@ -671,14 +674,19 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Line<'_, '_, '_, '_, H> {
             (&mut *self.host, &mut *self.work),
             &mut *self.scratch,
         )?;
+        let adjoint = (part(&*phi.h_bar, 0, ml), part(&*phi.lambda, 0, mb));
+        let lx = self.h_dot.len();
+        let (mut x_t, mut rest) = split_at_mut(&mut *self.scratch, lx);
+        let (h_bar, lambda) = adjoint;
+        hessian::rotation_x(gpu, self.f, h_bar, lambda, self.h_dot, self.b_dot, &mut x_t)?;
         let cross = hessian::rotation_terms(
             gpu,
             self.f,
             (self.point.0, self.point.1),
-            (part(&*phi.h_bar, 0, ml), part(&*phi.lambda, 0, mb)),
-            (self.h_dot, self.b_dot, self.kappa_total, self.kappa_nr),
+            adjoint,
+            (part(&x_t, 0, lx), self.kappa_total, self.kappa_nr),
             &mut *self.host,
-            &mut *self.scratch,
+            &mut rest,
         )?;
         let (ll, dl) = (phi.lambda_dot.len(), phi.y_dot.len());
         stream.zero(&mut part_mut(&mut *phi.lambda_dot, 0, ll))?;

@@ -25,8 +25,8 @@ use crate::steps::GPU0;
 
 /// The product's spans of the step's layout.
 pub(super) struct Spans {
-    /// Z in the operator's layout, z^c, h̄ and Λ.
-    pub(super) multipliers: [Span<f64>; 4],
+    /// Z in the operator's layout, z^c, h̄, Λ and the coordinates' X(t).
+    pub(super) multipliers: [Span<f64>; 5],
     pub(super) h_work: Span<f64>,
     pub(super) pc_tenants: PcTenants,
     /// A partnered pair's spans, SC-QD's.
@@ -44,6 +44,8 @@ pub(super) struct Produced<'a> {
     zc: DeviceScratch<'a, f64>,
     h_bar: DeviceScratch<'a, f64>,
     lambda: DeviceScratch<'a, f64>,
+    /// The coordinates' X(t) at (h̄, Λ), filled anew with them.
+    x_t: DeviceScratch<'a, f64>,
     /// The product's host work.
     h_work: PinnedScratch<'a, f64>,
     /// The eigenvectors' response, where the plan holds it.
@@ -99,7 +101,8 @@ impl<'a> Body<'_, 'a> {
         let r = self.r;
         let scratch = r.scratch;
         let stage = scope!(info, "product");
-        let [z, mut zc, h_bar, lambda] = spans.multipliers.map(|span| scratch.device(GPU0, span));
+        let [z, mut zc, h_bar, lambda, x_t] =
+            spans.multipliers.map(|span| scratch.device(GPU0, span));
         let home = self.io.take().expect("the copies' host end is home");
         self.io = Some(copy_up(held, home, &r.lagrangian.zc[..], &mut zc)?);
         let mut h_work = scratch.pinned(GPU0, spans.h_work);
@@ -141,6 +144,7 @@ impl<'a> Body<'_, 'a> {
             zc,
             h_bar,
             lambda,
+            x_t,
             h_work,
             ev,
         })
@@ -174,6 +178,7 @@ impl<'a> Body<'_, 'a> {
             stacks: at.rotating,
             h_bar: &mut produced.h_bar,
             lambda: &mut produced.lambda,
+            x_t: &mut produced.x_t,
             io: &mut self.io,
             b_end: &mut point.b_end,
             end: &mut *run.end,
@@ -191,6 +196,7 @@ impl<'a> Body<'_, 'a> {
                 zc: &mut produced.zc,
                 h_bar: &mut produced.h_bar,
                 lambda: &mut produced.lambda,
+                x_t: &mut produced.x_t,
                 io: &mut self.io,
                 b_end: &mut point.b_end,
             };

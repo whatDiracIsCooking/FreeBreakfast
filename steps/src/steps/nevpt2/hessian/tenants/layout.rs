@@ -229,7 +229,7 @@ struct Operator {
     chunk: [Span<f64>; 4],
     q_t: Span<f64>,
     columns: [Span<f64>; 2],
-    multipliers: [Span<f64>; 4],
+    multipliers: [Span<f64>; 5],
 }
 
 /// The operator's tenants after the point's, over its `sigma`, and the
@@ -282,7 +282,7 @@ fn operator(
     let q_t = device.span(x * x);
     let size = c.size();
     let columns = [x * size, x * size].map(|l| device.span(l));
-    let multipliers = [size, m * m, m * m, q * m * m].map(|l| device.span(l));
+    let multipliers = [size, m * m, m * m, q * m * m, x * m * m].map(|l| device.span(l));
     Ok(Operator {
         walk,
         op,

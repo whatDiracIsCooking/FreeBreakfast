@@ -25,7 +25,7 @@ use fb_mcscf::gradient::MoAdjoint;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mrpt::nevpt2::cubic::skeleton_second::{skeleton_second, skeleton_second_scratch};
 use fb_mrpt::nevpt2::cubic::{multiplier_z, phi_parts, phi_parts_scratch};
-use fb_mrpt::nevpt2::hessian::{rotation_scratch, rotation_terms};
+use fb_mrpt::nevpt2::hessian::{rotation_scratch, rotation_terms, rotation_x};
 use fb_mrpt::nevpt2::hessian_product::{
     pc_hessian_product, pc_hessian_product_pool, pc_hessian_product_scratch, product_len,
     sc_hessian_product, sc_hessian_product_scratch,
@@ -156,7 +156,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         let rotation = rotation_scratch(&f, k);
         let second = skeleton_second_scratch(&f);
         let scratch = device.span(
-            [product.0, parts.0, phi.0, rotation.0, second.0]
+            [product.0, parts.0, phi.0, k * m2 + rotation.0, second.0]
                 .into_iter()
                 .fold(0, usize::max),
         );
@@ -427,14 +427,17 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                 (&mut *host, &mut bufs.work),
                 &mut scratch,
             )?;
+            let at = (part(&bufs.h_bar, 0, m2), part(&bufs.lambda, 0, qm2));
+            let (mut x_t, mut rest) = split_at_mut(&mut scratch, k * m2);
+            rotation_x(gpu, &f, at.0, at.1, tangents.0, tangents.1, &mut x_t)?;
             let r = rotation_terms(
                 gpu,
                 &f,
                 integrals,
-                (part(&bufs.h_bar, 0, m2), part(&bufs.lambda, 0, qm2)),
-                (tangents.0, tangents.1, tangents.3, tangents.4),
+                at,
+                (part(&x_t, 0, k * m2), tangents.3, tangents.4),
                 &mut *host,
-                &mut scratch,
+                &mut rest,
             )?;
             seen.rotation = (0..k * k)
                 .map(|ij| {
