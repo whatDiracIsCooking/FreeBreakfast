@@ -13,7 +13,7 @@ use fb_ci::strings::StringSet;
 use fb_core_gpu::budget::{Backing, Cap, Caps, Kind, Layout, Ledger};
 use fb_integrals::df_eri::EriDims;
 use fb_mcscf::df_cubic::{K3AverageSpans, K3Spans, ResponseSpans};
-use fb_mcscf::df_hessian::{BodySpans, cp_layout};
+use fb_mcscf::df_hessian::{BodySpans, CpRun, cp_layout};
 
 /// Water in 6-31G over cc-pVDZ-JKFIT, CAS(4,4) over three core orbitals,
 /// root 1 of an average at unequal weights.
@@ -111,7 +111,7 @@ fn the_averaged_response_lays_past_the_cp_layout() {
         &s.dims,
         s.orbitals,
         &s.sets,
-        (&s.weights, false),
+        (&s.weights, false, CpRun::Terms),
         (1, (s.atoms, s.atoms), s.atoms),
     )
     .unwrap();
@@ -231,7 +231,7 @@ fn a_roots_cp_layout_lays_past_its_body() {
             &s.dims,
             s.orbitals,
             &s.sets,
-            (&s.weights, false),
+            (&s.weights, false, CpRun::Terms),
             at,
         )
     };

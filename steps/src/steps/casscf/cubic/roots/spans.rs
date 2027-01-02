@@ -4,7 +4,7 @@
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{Layout, Lease, PinnedScratch, Span};
 use fb_mcscf::df_cubic::ResponseSpans;
-use fb_mcscf::df_hessian::{BodySpans, CpTenants, cp_layout};
+use fb_mcscf::df_hessian::{BodySpans, CpRun, CpTenants, cp_layout};
 use fb_mcscf::orbital_pairs::Pairs;
 
 use super::super::Average;
@@ -252,7 +252,7 @@ pub(super) fn lay(
         &dims.eri,
         orbitals,
         sets,
-        (&average.weights, false),
+        (&average.weights, false, CpRun::Terms),
         at,
     )?;
     Ok((body, cp))

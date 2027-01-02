@@ -62,7 +62,7 @@ use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::cubic::response::{self, Response};
 use fb_mcscf::df_hessian::{
-    BodyInputs, BodyOut, BodySpans, CpInputs, CpStacks, CpTenants, CpZ, FirstDerivatives,
+    BodyInputs, BodyOut, BodySpans, CpInputs, CpRun, CpStacks, CpTenants, CpZ, FirstDerivatives,
     HessianStacks, ResponseZ, body, cp_layout, stack_columns,
 };
 use fb_mcscf::orbital_pairs::Pairs;
@@ -558,7 +558,7 @@ impl Step<Run> for ZxS {
             &s.dims,
             s.orbitals,
             &s.sets,
-            (&s.job.weights, false),
+            (&s.job.weights, false, CpRun::Terms),
             (n3, (n_atom, n_atom), n_atom),
         )?;
         budget.scratch(0, Kind::Device, spans.device.bytes());

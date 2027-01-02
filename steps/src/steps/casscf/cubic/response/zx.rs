@@ -19,7 +19,7 @@ use fb_core_gpu::budget::{Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, part};
 use fb_core_gpu::flow::{Held, Step, View};
 use fb_mcscf::cubic::response::{self, Response};
-use fb_mcscf::df_hessian::{CpInputs, CpStacks, CpTenants, CpZ, cp_layout};
+use fb_mcscf::df_hessian::{CpInputs, CpRun, CpStacks, CpTenants, CpZ, cp_layout};
 use fb_mcscf::zvector::Lambda;
 
 use super::{Average, CasscfCubicResponseOutput, CasscfCubicResponseStep};
@@ -80,9 +80,10 @@ impl Ends {
     }
 }
 
-/// The solve's batch of columns: the Hessian's CP columns'.
+/// The solve's batch of columns: the CASSCF Hessian's CP columns', sized
+/// with a root's terms, which z^x runs.
 pub(super) fn columns(shared: &Shared) -> usize {
-    cp_columns(shared).unwrap_or(1)
+    cp_columns(shared, CpRun::Terms).unwrap_or(1)
 }
 
 /// The solve's scratch on gpu0 at `average`'s weights, fixed, in the
@@ -105,7 +106,7 @@ pub(super) fn layout(
         &dims.eri,
         orbitals,
         sets,
-        (&average.weights, dynamic),
+        (&average.weights, dynamic, CpRun::Terms),
         at,
     )
 }

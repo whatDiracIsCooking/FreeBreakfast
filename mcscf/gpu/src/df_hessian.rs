@@ -39,7 +39,7 @@ pub use body::{
     body_with_zeta,
 };
 pub use cp::{
-    CpInputs, CpOutput, CpStacks, CpTenants, CpZ, cp_columns, cp_layout, cp_pair_columns,
+    CpInputs, CpOutput, CpRun, CpStacks, CpTenants, CpZ, cp_columns, cp_layout, cp_pair_columns,
     cp_response, cp_response_with,
 };
 pub(crate) use cp::{Cubic, Mode, cp_pass};
@@ -52,7 +52,8 @@ pub use root::{
     matrices,
 };
 pub use sa::{
-    FIELD_TERMS, OperatorAt, OperatorTerms, RootColumns, RotationAt, Sa, SaShape, SaSpans,
+    ColumnBlock, ColumnBlockSpans, FIELD_TERMS, OperatorAt, OperatorTerms, RootColumns, RotationAt,
+    Sa, SaShape, SaSpans,
 };
 pub use total::{dipole_derivative, total};
 pub use walk::{HessianStacks, Targets, Which};

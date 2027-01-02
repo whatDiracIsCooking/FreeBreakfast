@@ -11,7 +11,7 @@ use fb_basis::BasisSet;
 use fb_ci::rdm;
 use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::{StringSet, StringSpans};
-use fb_core::error_handling::{Result, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Layout, Lease, Span};
 use fb_core_gpu::device::Part;
 use fb_core_gpu::flow::Held;
@@ -21,7 +21,7 @@ use fb_integrals_host::pool::HostPool;
 #[cfg(doc)]
 use super::sa::FIELD_TERMS;
 use super::sa::SaShape;
-use super::{MixSpans, SaSpans, WoodburySpans, stack_columns};
+use super::{ColumnBlockSpans, MixSpans, SaSpans, WoodburySpans, stack_columns};
 #[cfg(doc)]
 use super::{Sa, Woodbury};
 use crate::dynamic_weights::DynamicWeights;
@@ -165,8 +165,9 @@ pub struct CpOutput<'a> {
 /// active-space call's scratch; pinned, the strings' staging, the
 /// half-transform's slab, the energy's two sums, h_eff's and (tu|vw)'s host
 /// ends, the sigma's staging and H's host (its diagonal at its head), then
-/// theirs; at a state average's root, [`SaSpans`] past them, and with
-/// dynamic weights the Woodbury step's ([`WoodburySpans`]) and the mix's
+/// theirs; past them what [`CpRun`] asks for at a state average, [`SaSpans`]
+/// and the block of columns ([`ColumnBlockSpans`]), and with dynamic
+/// weights the Woodbury step's ([`WoodburySpans`]) and the mix's
 /// ([`MixSpans`]).
 pub struct CpTenants {
     /// Every device tenant, past what the caller's layout held.
@@ -197,8 +198,8 @@ pub struct CpTenants {
     h_hessian: Span<f64>,
     response: Response,
     block: BlockSpans,
-    /// A state average's root's own; none for one root.
-    root: Option<SaSpans>,
+    /// What the passes past the solve run on.
+    root: RootTenants<ColumnBlockSpans, SaSpans>,
     /// The Woodbury step's, with dynamic weights; none at fixed.
     dynamic: Option<WoodburySpans>,
     /// The mix's, with dynamic weights; none at fixed.
@@ -219,16 +220,76 @@ impl CpTenants {
     }
 }
 
+/// Names what a layout is laid for ([`cp_layout`]): which entry points may
+/// follow it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CpRun {
+    /// [`cp_columns`] and [`cp_pair_columns`]: the solve, and with dynamic
+    /// weights each root's one-hot product over Λ and z.
+    Columns,
+    /// Every entry point: a state average's root's terms too, which
+    /// [`cp_response`], the cubic's z^x and a root's path run.
+    Terms,
+}
+
+/// What the passes past the solve run on, laid out (`B` a
+/// [`ColumnBlockSpans`], `S` a [`SaSpans`]) or carved.
+///
+/// A pass takes its tenants by [`Self::block`] or [`Self::terms`], so one
+/// whose layout left them out is refused, never skipped.
+enum RootTenants<B, S> {
+    /// One root, or the columns alone at fixed weights.
+    None,
+    /// The columns alone at dynamic weights.
+    Block(B),
+    /// A state average's root's terms.
+    Terms(B, S),
+}
+
+impl<B, S> RootTenants<B, S> {
+    /// The block a root's product goes through.
+    ///
+    /// # Errors
+    /// `InvalidConfig` where the layout holds none.
+    fn block(&mut self) -> Result<&mut B> {
+        match self {
+            Self::Block(block) | Self::Terms(block, _) => Ok(block),
+            Self::None => Err(unlaid("a root's product over the columns")),
+        }
+    }
+
+    /// The block and a root's terms' tenants.
+    ///
+    /// # Errors
+    /// `InvalidConfig` where the layout holds no terms.
+    fn terms(&mut self) -> Result<(&mut B, &mut S)> {
+        match self {
+            Self::Terms(block, sa) => Ok((block, sa)),
+            Self::None | Self::Block(_) => Err(unlaid("a state average's root's terms")),
+        }
+    }
+}
+
+/// The refusal of `pass` over a layout without its tenants.
+fn unlaid(pass: &str) -> Error {
+    Error::config(format!(
+        "the CP-CASSCF pass: {pass} without its tenants, which the layout's CpRun left out"
+    ))
+}
+
 /// Lays out [`CpTenants`] in `layouts` on gpu0.
 ///
-/// The layout is over `n_ao = n` orbitals of which `n_core` core and `n_act`
-/// active, `dims`' fit and the strings `sets`, at the average's `weights`
-/// (one root's `[1.0]`), for batches of `k` CP columns; past one root
-/// [`SaSpans`], its walk in runs of at most `most` atoms of `n_atom` and
-/// L_xλ in runs of `own` (at most `most`), and with `dynamic` weights
-/// [`WoodburySpans`] and [`MixSpans`]. They are the next tenants of `device`
-/// and `pinned` on gpu0, which then hold the tenants' [`CpTenants::device`]
-/// and [`CpTenants::pinned`].
+/// The layout is over `n_ao = n` orbitals of which `n_core` core and
+/// `n_act` active, `dims`' fit and the strings `sets`, at the average's
+/// `weights` (one root's `[1.0]`), for batches of `k` CP columns; past one
+/// root what `run` takes: for [`CpRun::Terms`] [`ColumnBlockSpans`] and
+/// [`SaSpans`], for [`CpRun::Columns`] with `dynamic` weights the block
+/// alone and at fixed ones neither. [`SaSpans`]' walk is in runs of at most
+/// `most` atoms of `n_atom` and L_xλ in runs of `own` (at most `most`),
+/// which [`CpRun::Columns`] does not read; and with `dynamic` weights
+/// [`WoodburySpans`] and [`MixSpans`]. They are the next tenants of
+/// `device` and `pinned` on gpu0, which then hold the tenants'
+/// [`CpTenants::device`] and [`CpTenants::pinned`].
 ///
 /// # Errors
 /// [`Pairs::new`]'s, for a space that does not fit the orbitals, and
@@ -238,7 +299,7 @@ pub fn cp_layout(
     dims: &EriDims,
     (n, nc, a): (usize, usize, usize),
     sets: &(StringSet, StringSet),
-    (weights, dynamic): (&[f64], bool),
+    (weights, dynamic, run): (&[f64], bool, CpRun),
     (k, (most, own), n_atom): (usize, (usize, usize), usize),
 ) -> Result<CpTenants> {
     let q = dims.n_aux;
@@ -273,8 +334,8 @@ pub fn cp_layout(
     )
     .deflating(&mut device, &mut pinned);
     let block = BlockSpans::new(&mut device, &mut pinned, (count, roots, dim), k);
+    let pairs = rotating_pairs(weights).filter(|&p| p).count();
     let mix = dynamic.then(|| {
-        let pairs = rotating_pairs(weights).filter(|&p| p).count();
         MixSpans::new(
             &mut pinned,
             (count, roots * dim, pairs),
@@ -283,28 +344,26 @@ pub fn cp_layout(
     });
     let dynamic =
         dynamic.then(|| WoodburySpans::new(&mut device, &mut pinned, (count, roots, roots * dim)));
-    let root = if roots > 1 {
+    let sa = (roots > 1 && run == CpRun::Terms).then(|| {
         let shape = SaShape {
             n,
             orbitals: (m, nc, a),
             dim,
             weights,
-            k,
             most,
             own,
             n_atom,
             count,
         };
-        Some(SaSpans::new(
-            &mut device,
-            &mut pinned,
-            dims,
-            sets,
-            &sigmas.0,
-            &shape,
-        )?)
-    } else {
-        None
+        let layouts = (&mut device, &mut pinned);
+        SaSpans::new(layouts.0, layouts.1, dims, sets, &sigmas.0, &shape)
+    });
+    let size = count + roots * dim + pairs;
+    let mut columns = || ColumnBlockSpans::new(&mut device, &mut pinned, k, size);
+    let root = match sa.transpose()? {
+        Some(sa) => RootTenants::Terms(columns(), sa),
+        None if roots > 1 && dynamic.is_some() => RootTenants::Block(columns()),
+        None => RootTenants::None,
     };
     let t = CpTenants {
         h_slab: pinned.span(q * a * m),
@@ -343,13 +402,15 @@ pub fn cp_layout(
 /// Runs the step's `compute` (the module doc), from the layout `t` carved
 /// from `scratch`, every GPU under `held`, into `out`.
 ///
-/// `t` is [`cp_layout`] at `x`'s orbitals, strings, weights and
-/// `out.columns`; `first` fills a state average's M¹, S^x, h^x and V^x host
-/// ends ([`Sa::first_derivatives`]) before its operator's terms.
+/// `t` is [`cp_layout`] for [`CpRun::Terms`] at `x`'s orbitals, strings,
+/// weights and `out.columns`; `first` fills a state average's M¹, S^x, h^x
+/// and V^x host ends ([`Sa::first_derivatives`]) before its operator's
+/// terms.
 ///
 /// # Errors
 /// The manager's, a phase's, a copy's or the solve's failures;
-/// `InvalidConfig` at a state average with no z.
+/// `InvalidConfig` at a state average with no z or a `t` for
+/// [`CpRun::Columns`].
 pub fn cp_response(
     x: CpInputs<'_>,
     held: &mut Held<'_>,
@@ -363,16 +424,17 @@ pub fn cp_response(
 /// Solves the CP columns alone (`docs/nevpt2_hessian.md`, "Steps": beside
 /// `[nevpt2]` `casscf_hessian_response` solves them and stops).
 ///
-/// They are λ^x, Θ's among them, each column's products and residual and the
-/// block solve's ρ, from [`cp_response`]'s solve over the same layout `t`,
-/// the eliminated pairs' mixing refusal ([`root_rotation::mixing`]) after
-/// it; then no root's terms and no response, so `out`'s `response`, `field`,
-/// `terms` and `field_terms` are left as they came and `x.one_hot` is not
-/// read. With dynamic weights z is read by Woodbury's term, g_s·λ^x, and
-/// each root's one-hot product over Λ and z (`docs/nevpt2_hessian.md`,
-/// "Dynamic weights": z NEVPT2's), whose z·H_r·λ^x with the CASSCF's
-/// `df_hessian`'s z·g_r^(x) gives each root's D_x a_r into `out.d_a`. Its
-/// columns are [`cp_response`]'s, the same calls in the same order.
+/// They are λ^x, Θ's among them, each column's products and residual and
+/// the block solve's ρ, from [`cp_response`]'s solve over `t`,
+/// [`cp_layout`] for either [`CpRun`], the eliminated pairs' mixing refusal
+/// ([`root_rotation::mixing`]) after it; then no root's terms and no
+/// response, so `out`'s `response`, `field`, `terms` and `field_terms` are
+/// left as they came and `x.one_hot` is not read. With dynamic weights z is
+/// read by Woodbury's term, g_s·λ^x, and each root's one-hot product over Λ
+/// and z (`docs/nevpt2_hessian.md`, "Dynamic weights": z NEVPT2's), whose
+/// z·H_r·λ^x with the CASSCF's `df_hessian`'s z·g_r^(x) gives each root's
+/// D_x a_r into `out.d_a`. Its columns are [`cp_response`]'s, the same
+/// calls in the same order.
 ///
 /// # Errors
 /// [`cp_response`]'s through the solve.
@@ -495,4 +557,27 @@ pub(crate) struct Cubic<'s> {
     pub block: [&'s mut [f64]; 2],
     /// g_s·λ^x and D_x a_s.
     pub scalars: [&'s mut [f64]; 2],
+}
+
+#[cfg(test)]
+mod tests {
+    use fb_core::error_handling::{Error, ErrorKind};
+
+    use super::RootTenants;
+
+    /// A pass over a layout without its tenants is refused, and one whose
+    /// layout holds them takes them.
+    #[test]
+    fn a_pass_without_its_tenants_is_refused() {
+        let kind = |e: Error| e.kind;
+        let none = &mut RootTenants::<u8, u8>::None;
+        assert_eq!(none.block().map_err(kind), Err(ErrorKind::InvalidConfig));
+        assert_eq!(none.terms().map_err(kind), Err(ErrorKind::InvalidConfig));
+        let block = &mut RootTenants::<u8, u8>::Block(1);
+        assert_eq!(block.block().map_err(kind), Ok(&mut 1));
+        assert_eq!(block.terms().map_err(kind), Err(ErrorKind::InvalidConfig));
+        let terms = &mut RootTenants::Terms(1_u8, 2_u8);
+        assert_eq!(terms.block().map_err(kind), Ok(&mut 1));
+        assert_eq!(terms.terms().map_err(kind), Ok((&mut 1, &mut 2)));
+    }
 }

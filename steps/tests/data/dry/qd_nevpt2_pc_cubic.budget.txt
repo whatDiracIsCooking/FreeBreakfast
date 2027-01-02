@@ -23,7 +23,7 @@ overlap                   11.28 KiB            -            -
 scf                       22.86 KiB            -    22.86 KiB
 outputs (sum)              9.02 MiB     3.64 MiB    53.64 MiB
 scratch (packed)           1.03 GiB    86.62 MiB            -
-  plain sum                1.37 GiB   182.29 MiB            -
+  plain sum                1.33 GiB   177.52 MiB            -
   lower bound              1.03 GiB    86.62 MiB            -
 blas workspace           128.00 MiB            -            -
 remainder                  1.11 MiB            -            -
@@ -31,9 +31,9 @@ total                      1.16 GiB    90.25 MiB    53.64 MiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
-scratch device 0: packed 1.03 GiB, plain sum 1.37 GiB, lower bound 1.03 GiB (nevpt2_cubic_response)
+scratch device 0: packed 1.03 GiB, plain sum 1.33 GiB, lower bound 1.03 GiB (nevpt2_cubic_response)
   casscf                 989.75 KiB at offset 0 B
-  casscf_hessian_response    38.51 MiB at offset 0 B
+  casscf_hessian_response     1.72 MiB at offset 0 B
   core_hamiltonian         6.00 KiB at offset 1.11 MiB
   cubic                   59.25 KiB at offset 0 B
   df_cubic                92.05 MiB at offset 0 B
@@ -50,9 +50,9 @@ scratch device 0: packed 1.03 GiB, plain sum 1.37 GiB, lower bound 1.03 GiB (nev
   orthogonalizer          23.00 KiB at offset 136.00 KiB
   overlap                  6.00 KiB at offset 1.12 MiB
   scf                    271.75 KiB at offset 0 B
-scratch pinned 0: packed 86.62 MiB, plain sum 182.29 MiB, lower bound 86.62 MiB (nevpt2_cubic_response)
+scratch pinned 0: packed 86.62 MiB, plain sum 177.52 MiB, lower bound 86.62 MiB (nevpt2_cubic_response)
   casscf                 444.25 KiB at offset 0 B
-  casscf_hessian_response     5.28 MiB at offset 0 B
+  casscf_hessian_response   524.75 KiB at offset 0 B
   core_hamiltonian        11.75 KiB at offset 136.00 KiB
   cubic                   32.50 KiB at offset 0 B
   df_cubic                20.68 MiB at offset 0 B

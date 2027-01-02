@@ -249,14 +249,16 @@ impl Mix<'_> {
     }
 
     /// Root `s`'s product, [`Self::split`]'s, into the root Hessian's term
-    /// `into`, weighted by `v_s`, and its z·H_s·λ^x kept, each further
-    /// column's too.
-    pub fn add(&mut self, s: usize, v_s: f64, into: &mut [f64]) {
+    /// `into`, weighted by `v_s` (none for the columns alone), and its
+    /// z·H_s·λ^x kept, each further column's too.
+    pub fn add(&mut self, s: usize, v_s: f64, mut into: Option<&mut [f64]>) {
         let (nx, r) = (self.nx, self.roots);
         let n = nx + 1 + self.extra;
         for x in 0..nx {
-            for y in 0..nx {
-                into[x * nx + y] += v_s * self.product[x * n + y];
+            if let Some(into) = &mut into {
+                for y in 0..nx {
+                    into[x * nx + y] += v_s * self.product[x * n + y];
+                }
             }
             self.scalars[r + s + r * x] = self.product[nx * n + x];
             for e in 0..self.extra {

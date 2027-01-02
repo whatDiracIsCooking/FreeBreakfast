@@ -89,9 +89,9 @@ use fb_integrals_host::one_electron_derivative::{
 use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::df_hessian::{
-    BodyInputs, BodyOut, BodySpans, CpInputs, CpOutput, CpStacks, CpTenants, CpZ, FIELD_TERMS,
-    FirstDerivatives, HessianStacks, ResponseZ, ZetaOut, body, body_with_zeta, cp_columns,
-    cp_layout, cp_response_with, dipole_derivative, stack_columns, total,
+    BodyInputs, BodyOut, BodySpans, CpInputs, CpOutput, CpRun, CpStacks, CpTenants, CpZ,
+    FIELD_TERMS, FirstDerivatives, HessianStacks, ResponseZ, ZetaOut, body, body_with_zeta,
+    cp_columns, cp_layout, cp_response_with, dipole_derivative, stack_columns, total,
 };
 use fb_mcscf::hessian_response::RESPONSE_TERMS;
 use fb_mcscf::orbital_pairs::Pairs;
@@ -698,20 +698,20 @@ impl Step<Run> for CpS {
 
     /// Every CP column in one batch, every atom in one run.
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Cp> {
-        let n_atom = s.n_atom();
-        let (nx, n3, j) = (stack_columns(n_atom), 3 * n_atom, &s.job);
+        let (n_atom, j, r) = (s.n_atom(), &s.job, s.job.weights.len());
+        let (nx, n3) = (stack_columns(n_atom), 3 * n_atom);
+        let run = [CpRun::Terms, CpRun::Columns][usize::from(j.columns_only)];
         let spans = cp_layout(
             (&mut Layout::new(), &mut Layout::new()),
             &s.dims,
             s.orbitals,
             &s.sets,
-            (&j.weights, false),
+            (&j.weights, false, run),
             (nx, (n_atom, n_atom), n_atom),
         )?;
         budget.scratch(0, Kind::Device, spans.device.bytes());
         budget.scratch(0, Kind::Pinned, spans.pinned.bytes());
         lock_eri_and_every_gpu(budget);
-        let r = j.weights.len();
         let theta = rotating_pairs(&j.weights).filter(|&p| p).count();
         Ok(Cp {
             lambda: [nx * s.count(), nx * s.dim() * r, nx * theta].map(|len| vec![0.0; len]),
