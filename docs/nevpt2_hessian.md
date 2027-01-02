@@ -256,7 +256,6 @@ builders only through ε; the passes carry ε into each rung's Δ, which no
 second table and no Ṫ reads, Sijrs (the one class whose energy reads ε
 past Δ) is never scored, and ε's size enters only the line's step, over
 which the tables are exact. So it would move nothing, at any point.
-PC-QD's partners serve the lifts' refusal alone, and take none either.
 
 ⟨t_A, HVP t_B⟩ is the product along t_B paired with t_A, three dots a
 product (h̄'s, Λ's and y's tangents against ḣ_A, Ḃ_A and ċ_A).
@@ -546,8 +545,7 @@ constraints at the solution.
   into the builders' tangent and Φ^SA's, and which it answers with **the
   tangent of p**, ṗ_r = d p_r along t_A, beside h̄'s, Λ's and y's
   (`qd_sc_hessian_product`'s and `qd_pc_hessian_product`'s weight slot
-  and `p_dot`, "The Hessian-vector product"; a PC partner, the lift's
-  alone, takes none).
+  and `p_dot`, "The Hessian-vector product").
 
 **The second derivative**, term by term of L, along (y_A, A) and (y_B, B):
 
@@ -716,10 +714,11 @@ refusals:
   and **any coordinate and class with t* under 1e-3 bohr is refused**,
   every one named with its t*. In QD, on every model state: a ket's cut
   modes that lift along a direction with a first-order overlap to another
-  state fail the coupling one order earlier (Eq. `qd-pcfail`), so a chunk
-  the product refuses is taken again a direction at a time, and pairs of
-  such coordinates as each other's partners; all named in one error, each
-  block with its coupling, class and both t*.
+  state fail the coupling one order earlier (Eq. `qd-pcfail`), so **each
+  coordinate with itself and with each other one is refused** where both
+  lift one block, every pair named in one error, each block with its
+  coupling, class and both t*. The pairs are read from the product's own
+  lifts (`PcQdLifts::refused_pairs`), with no second product.
 - **A pole**: the energy's own refusals of a class (no positive metric
   eigenvalue, an intruder, a denominator at round-off), passed on.
 
@@ -783,19 +782,19 @@ and Sir each pass it, 5.6e12, 1.9e12 and 3.9e10 units along B2 1, and the
 block names Sijr).
 `fb_mrpt::nevpt2::hessian_product`'s `qd_pc_hessian_product` (#3362) is
 SC-QD's product with this pair walk in its place, every pair at the floor:
-per direction the lifts before the walk, a direction whose blocks refuse
-`Numerical` naming the block with its coupling, class and both t*, and
-each direction's lifts returned; its partners pair directions for that
-refusal alone. Taking a refused chunk again a direction at a time and
-pairing such coordinates is its caller's (#3370). At one root, with no bra,
-the lifts are the one-root product's per |u|². Under the uniform space
-`qd_pc_uniform_hessian_product`'s lifts are the stacked metric's
-(`pc_effective_hamiltonian_uniform_lifts`), each root's right-hand side a
-column block of it: no bra overlap, so it refuses no block, pairs no
-directions and returns every t*, the step refusing under `LIFT_BOUND`. The lifts are in the point's
-sign gauge (#1203): within one run they repeat, a root's sign flipped with
-its part of the direction and W's row and column leaves them and the
-product but that root's ẏ as they are, and nothing committed reads them.
+per direction the lifts before the walk, returned with the product and no
+block refused. Its result is a `QdPcLifted`, which gives nothing up until
+its caller takes `checked`, `Numerical` for the first direction whose own
+lifts refuse a block, or `unchecked`, which leaves the pairs to the
+caller. At one root, with no bra, the lifts are the one-root product's per
+|u|². Under the uniform space `qd_pc_uniform_hessian_product`'s lifts are
+the stacked metric's (`pc_effective_hamiltonian_uniform_lifts`), each
+root's right-hand side a column block of it: no bra overlap, so it refuses
+no block, pairs no directions and returns every t*, the step refusing
+under `LIFT_BOUND`. The lifts are in the point's sign gauge (#1203):
+within one run they repeat, a root's sign flipped with its part of the
+direction and W's row and column leaves them and the product but that
+root's ẏ as they are, and nothing committed reads them.
 
 **Where it is built.** `[hessian] pc_floor` is `HessianTable::floor`,
 which `nevpt2_response`'s walk backwards takes in a Hessian's run (0
@@ -821,23 +820,22 @@ degenerate-pair rule records is taken by "A degenerate inactive pair"
 below.
 
 At a QD state `nevpt2_hessian_response` takes `qd_pc_hessian_product`
-along every coordinate's t_i with no partners, at W and the run's floor,
-paired with the stacks as at one root
-(`steps/src/steps/nevpt2/hessian/pc_qd.rs`). `HessianTable::floor` is
-that floor at a QD state too, and `nevpt2_response`'s QD walks forward
-and backwards and its coupling's D^PT2, the Lagrangian's and term (ii)'s
-couplings' (`nevpt2_eigenvector_response`'s, through
+along every coordinate's t_i, at W and the run's floor, paired with the
+stacks as at one root (`steps/src/steps/nevpt2/hessian/pc_qd.rs`).
+`HessianTable::floor` is that floor at a QD state too, and
+`nevpt2_response`'s QD walks forward and backwards and its coupling's
+D^PT2, the Lagrangian's and term (ii)'s couplings'
+(`nevpt2_eigenvector_response`'s, through
 `steps/src/steps/nevpt2/response/walks.rs`), take it, so H_eff, its W,
 the Lagrangian, the couplings and the product are one floor's (#4214); at
-0 the product's ket kept refusal guards it. A chunk the product refuses
-for a block is taken again a direction at a time, then each pair of the
-coordinates refused alone with one as the other's partner, every refused
-pair named in one `Numerical` with its blocks; past the product, a
-coordinate whose t* is under `LIFT_BOUND` on any ket is refused as at one
-root, naming the state. The report and `hessian.json` add `ket_kept` and
-`ket_lift_step`, each ket's in turn, `kept` and `lift_step` each class's
-least over them. A degenerate pair the tangents record at a QD state is
-taken by "A degenerate inactive pair" below, over the QD product at W.
+0 the product's ket kept refusal guards it. The pairs of coordinates that
+refuse a block are named from the product's lifts in one `Numerical`,
+before the pairing; then a coordinate whose t* is under `LIFT_BOUND` on
+any ket is refused as at one root, naming the state. The report and
+`hessian.json` add `ket_kept` and `ket_lift_step`, each ket's in turn,
+`kept` and `lift_step` each class's least over them. A degenerate pair the
+tangents record at a QD state is taken by "A degenerate inactive pair"
+below, over the QD product at W.
 
 ### A degenerate inactive pair
 
@@ -902,9 +900,9 @@ and `rotation_shift` (empty, empty and 0 with no pair, where the path is
 not entered and the part is +0.0). At a QD state `degenerate_terms`
 takes the roots' weights and term (i)'s W beside every root's CI vector,
 and each reading is one `qd_pc_hessian_product` at z = 0 along the
-turned basis's diagonal, no partners and no weight slot, the shift taken
-on E_corr[W] = Σ W_rs H_eff,rs; `pc_qd.rs` takes the recorded pairs
-through the same path as one root, after the product.
+turned basis's diagonal, no weight slot, the shift taken on E_corr[W] = Σ
+W_rs H_eff,rs; `pc_qd.rs` takes the recorded pairs through the same path
+as one root, after the product.
 
 **At dynamic weights** (#4275) t_j carries the weight slot ẇ^j, and Ẽ
 reads the weights only through γ_SA, in ε and f^SA ("Dynamic weights":

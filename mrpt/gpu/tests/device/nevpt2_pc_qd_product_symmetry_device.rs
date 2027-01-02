@@ -271,7 +271,6 @@ impl Step<Run<Output, ()>> for Probe {
             upload(held, &got.cd, &mut bufs.c_dot, &mut bufs.host)?;
 
             let len = K * product_len(&f, ny);
-            let none = part(&bufs.h_dot, 0, 0);
             let result = qd_pc_hessian_product(
                 held.gpu(0),
                 &f,
@@ -286,7 +285,6 @@ impl Step<Run<Output, ()>> for Probe {
                     part(&bufs.c_dot, 0, K * ny),
                     None,
                 ),
-                (none, none, none),
                 &mut part_mut(&mut bufs.product, 0, len),
                 (
                     &mut bufs.host,
@@ -296,7 +294,8 @@ impl Step<Run<Output, ()>> for Probe {
                 ),
                 &mut scratch,
                 &mut bufs.info,
-            )?;
+            )?
+            .checked()?;
             let kept = result
                 .adjoint
                 .walked

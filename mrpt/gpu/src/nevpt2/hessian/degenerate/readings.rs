@@ -607,7 +607,6 @@ where
             Some(QdReading {
                 weights, w: w_qd, ..
             }) => {
-                let none = part(&self.to.zero, 0, 0);
                 let got = qd_pc_hessian_product(
                     gpu,
                     at.f,
@@ -617,7 +616,6 @@ where
                     (w_qd, part(&self.to.zero, 0, m2)),
                     settings,
                     (along.0, along.1, along.2, None),
-                    (none, none, none),
                     &mut self.to.product,
                     (
                         &mut *self.host,
@@ -627,7 +625,8 @@ where
                     ),
                     &mut *self.scratch,
                     &mut *self.info,
-                )?;
+                )?
+                .checked()?;
                 let total = (w_qd.iter().zip(&got.adjoint.walked))
                     .map(|(w, e)| w * e.total)
                     .sum();

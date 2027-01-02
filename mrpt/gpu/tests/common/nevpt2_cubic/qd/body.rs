@@ -546,12 +546,12 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                         (&e.side.w, z),
                         (BATCH, PC_FLOOR, s.lwork),
                         directions,
-                        none,
                         &mut part_mut(&mut bufs.first, 0, len),
                         (&mut *host, &mut *host_info, &mut bufs.work, hessian_pool),
                         &mut own,
                         &mut *info,
-                    )?;
+                    )?
+                    .checked()?;
                 }
             }
             let first = (

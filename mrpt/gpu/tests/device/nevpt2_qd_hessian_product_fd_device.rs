@@ -782,7 +782,6 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                             (&w, part(&bufs.z, 0, m2)),
                             (BATCH, SA_PC_FLOOR, s.lwork),
                             directions,
-                            (none, none, none),
                             &mut part_mut(&mut bufs.product, 0, len),
                             (
                                 &mut bufs.host,
@@ -792,7 +791,8 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                             ),
                             &mut scratch,
                             &mut bufs.info,
-                        )?;
+                        )?
+                        .checked()?;
                         if leg == 0 {
                             got.lifts = result.lifts;
                         }

@@ -247,12 +247,12 @@ pub(crate) fn n_share_at(p: &Point, qd: &Qd) -> QdNShare {
                     (&qd.w, part(z, 0, m2)),
                     (BATCH, PC_FLOOR, card.lwork),
                     directions,
-                    none,
                     &mut part_mut(&mut product, 0, len),
                     (&mut host, &mut host_info, &mut work, &pool),
                     &mut scratch,
                     &mut info,
-                )?;
+                )?
+                .checked()?;
             }
         }
         qd_n_share(

@@ -59,6 +59,7 @@ use common::reference_point::{GAUGE, Golden};
 use fb_ci::rdm::{Parity, rdm3_scratch_len, trans_rdm3};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
+use fb_core::testing::Seeded;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View, WriteScratch};
@@ -1150,6 +1151,61 @@ fn a_block_is_refused_exactly_when_both_directions_pass() {
     assert_eq!(u.refused(&u).len(), 1);
     let (u, _) = reports(below, 0.0);
     assert_eq!(u.refused(&u), [] as [fb_mrpt::nevpt2::qd_hvp::LiftBlock; 0]);
+}
+
+/// The pairs of directions named from their lifts are those with a block
+/// refused in either order, a direction with itself included, over seven
+/// three-state directions whose overlaps a seeded stream puts past the bar
+/// or not. Host only.
+#[test]
+fn the_pairs_named_from_the_lifts_are_those_refused_in_either_order() {
+    let none = Lift {
+        null: 0,
+        lift: 0.0,
+        step: f64::INFINITY,
+    };
+    let (k, n) = (7, 3);
+    let mut seeded = Seeded::splitmix64(7940);
+    let mut lifts: Vec<PcQdLifts> = Vec::new();
+    for _ in 0..k {
+        let mut l = PcQdLifts {
+            lifts: vec![[none; 8]; n],
+            overlaps: vec![vec![[0.0; 8]; n]; n],
+        };
+        // One in eight past the bar, so of 48 blocks two directions share one
+        // about as often as not.
+        for (ket, bra) in (0..n).flat_map(|i| (0..n).map(move |j| (i, j))) {
+            for class in 0..8 {
+                let past = seeded.next_f64().abs() < 0.12;
+                l.overlaps[ket][bra][class] = if past { 2.0 } else { 0.5 } * LIFT_OVERLAP;
+                l.lifts[ket][class].step = 1e-5 * (1.0 + seeded.next_f64().abs());
+            }
+        }
+        lifts.push(l);
+    }
+    // The last direction lifts nothing.
+    lifts[k - 1].overlaps = vec![vec![[0.0; 8]; n]; n];
+
+    let named = PcQdLifts::refused_pairs(&lifts);
+    let pairs: Vec<(usize, usize)> = named.iter().map(|&(p, _)| p).collect();
+    let mut expected: Vec<(usize, usize)> = (0..k).map(|i| (i, i)).collect();
+    expected.extend((0..k).flat_map(|i| (i + 1..k).map(move |j| (i, j))));
+    expected.retain(|&(i, j)| {
+        let either = [(i, j), (j, i)].map(|(a, b)| !lifts[a].refused(&lifts[b]).is_empty());
+        either[0] || either[1]
+    });
+    println!("refused pairs {pairs:?} of {k} directions");
+    assert_eq!(pairs, expected);
+    for ((i, j), block) in &named {
+        assert_eq!(lifts[*i].refused(&lifts[*j]), [*block], "({i}, {j})");
+    }
+    // The draw holds every kind: a direction refused with itself and one
+    // not, two refused alone taken as a pair and two not.
+    let alone = |i: usize| pairs.contains(&(i, i));
+    let of = |taken: bool| {
+        (0..k).any(|i| (i + 1..k).any(|j| alone(i) && alone(j) && pairs.contains(&(i, j)) == taken))
+    };
+    assert!(!alone(k - 1) && of(true) && of(false), "{pairs:?}");
 }
 
 /// A block past the bar in several classes and both couplings names one,
