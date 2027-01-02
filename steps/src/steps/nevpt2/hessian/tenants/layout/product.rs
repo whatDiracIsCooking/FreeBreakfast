@@ -18,9 +18,9 @@ use fb_mrpt::nevpt2::hessian_tangents::{qd_tangents_scratch, tangents_scratch};
 use super::{Counts, Laid};
 use crate::steps::eri::EriStep;
 use crate::steps::nevpt2::hessian::product::{Pc, directions};
-use crate::steps::nevpt2::hessian::qd::{self, QdTenants};
+use crate::steps::nevpt2::hessian::qd;
 use crate::steps::nevpt2::hessian::tenants::attribution::Composite;
-use crate::steps::nevpt2::hessian::tenants::{BATCH, PcTenants, RUN};
+use crate::steps::nevpt2::hessian::tenants::{BATCH, LAbTenants, Own, PcTenants, RUN};
 use crate::steps::nevpt2::response::derivative_state;
 use crate::{Contraction, HessianTable, Nevpt2Step};
 
@@ -105,18 +105,13 @@ pub(super) fn sizes(
     let directions = directions(f, sigma, x, pc, quasi.then_some(r), limit)?;
     let product = product_at(c, sigma, pc, directions)?;
     let (pc_len, degenerate) = match pc {
-        // Under the uniform space every direction's product and the
-        // pairing: no partners, and no degenerate pair's readings.
+        // Every direction's product and the pairing, a product along a
+        // partner over the first; the uniform space has no degenerate
+        // pair's readings.
         Some(pc) if pc.uniform => ([x * product_len(f, rd), x * x], (0, 0)),
-        // Every direction's product and a refused pair's two, and the
-        // pairing; the degenerate pairs' readings over every root.
-        Some(_) if quasi => (
-            [(x + 2) * product_len(f, rd), x * x],
-            degenerate_scratch(f, rd, x),
-        ),
         Some(_) => (
-            [x * product_len(f, c.dim), x * x],
-            degenerate_scratch(f, c.dim, x),
+            [x * product_len(f, rd), x * x],
+            degenerate_scratch(f, rd, x),
         ),
         // Every direction's product and a partnered pair's two, and the
         // pairing.
@@ -134,17 +129,18 @@ pub(super) fn sizes(
     })
 }
 
-/// The product's tenants, a QD state's, the work and M¹, and the
-/// rotation terms' host end.
+/// The product's tenants, one root's own or a QD state's, the work and
+/// M¹, and the rotation terms' host end.
 pub(super) struct Product {
     pub(super) pc_tenants: PcTenants,
-    pub(super) qd: Option<QdTenants>,
+    pub(super) own: Own,
     pub(super) work: Span<f64>,
     pub(super) m1: Span<f64>,
     pub(super) rotation_host: usize,
 }
 
-/// The product's tenants after the operator's, at `sizes`.
+/// The product's tenants after the operator's, at `sizes`: a QD state's
+/// own where there is no `l_ab`, one root's.
 ///
 /// # Errors
 /// A QD state's layout's.
@@ -152,6 +148,7 @@ pub(super) fn product(
     c: &Counts<'_>,
     sigma: &SigmaSpans,
     sizes: &Sizes,
+    l_ab: Option<LAbTenants>,
     laid: &mut Laid,
 ) -> Result<Product> {
     let (f, q, x) = (c.f, c.q, c.x);
@@ -174,8 +171,9 @@ pub(super) fn product(
     let (rotation, rotation_host) = rotation_scratch(f, x);
     let next = product_at(c, sigma, pc, directions + 1).map_or(product.device, |p| p.device);
     laid.measured.work = [tangents, product.device, rotation, next];
-    let qd = match c.quasi {
-        true => Some(laid.of(Composite::Qd, |d, p| {
+    let own = match l_ab {
+        Some(l_ab) => Own::One(l_ab),
+        None => Own::Qd(laid.of(Composite::Qd, |d, p| {
             let shape = qd::Shape {
                 dims: &c.shared.dims.eri,
                 sigma,
@@ -184,16 +182,16 @@ pub(super) fn product(
                 dim: c.dim,
                 count: c.count,
                 k: x,
+                partnered: pc.is_none(),
             };
             qd::layout(d, p, &shape, c.weights.clone())
         })?),
-        false => None,
     };
     let work = laid.device.span(tangents.max(product.device).max(rotation));
     let m1 = laid.device.span(3 * q * q);
     Ok(Product {
         pc_tenants,
-        qd,
+        own,
         work,
         m1,
         rotation_host,

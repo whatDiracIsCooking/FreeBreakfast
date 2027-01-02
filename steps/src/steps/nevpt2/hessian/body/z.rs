@@ -10,16 +10,15 @@ use fb_core_gpu::device::part;
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
 use fb_mcscf::hessian_response::Columns;
-use fb_mcscf::{exy, hessian_explicit, sa_terms, third_derivative};
+use fb_mcscf::{sa_terms, third_derivative};
 use fb_mrpt::nevpt2::hessian::RotationTerms;
 
 use super::super::coordinates::to_cartesian;
-use super::super::e_rho::{ERhoTenants, Reused};
+use super::super::e_rho::Reused;
 use super::super::product::Product;
-use super::super::qd::ZetaTenants;
 use super::super::qd_product::report;
 use super::super::rho_zeta;
-use super::super::tenants::down;
+use super::super::tenants::{Own, down};
 use super::super::terms::{LAb, Passes, l_ab, pair};
 use super::super::z_terms::{At, ZTerms};
 use super::Body;
@@ -34,10 +33,8 @@ pub(super) struct Spans {
     /// The operator's columns Λ and their Y.
     pub(super) columns: [Span<f64>; 2],
     pub(super) h_lxl: Span<f64>,
-    pub(super) connection: exy::Spans,
-    pub(super) explicit: hessian_explicit::Spans,
-    /// ζ's xx share's and E_ρ's places', a QD state's.
-    pub(super) own: Option<(ZetaTenants, ERhoTenants)>,
+    /// L_AB's at one root; ζ's xx share's and E_ρ's places' of a QD state.
+    pub(super) own: Own,
 }
 
 impl<'a> Body<'_, 'a> {
@@ -97,59 +94,61 @@ impl<'a> Body<'_, 'a> {
         let z_lxy = pair(&mut self.out.parts, product.hvp(k), four, x);
         let into = active(&mut point.integrals, a, m2);
         let mut zeta_shares = None;
-        if let Some(own) = spans.own {
-            // L_AB is folded into `DfHessian<Casscf>`'s explicit pass at a QD
-            // state; E_ρ's two places and ζ's shares over the columns.
-            let reuse = Reused {
-                rdms: point.rdms.each_mut(),
-                matrices: point.matrices.each_mut(),
-            };
-            let (zeta, e) = own;
-            let mut own = rho_zeta::Own::carve(zeta, e, scratch, reuse);
-            let to = rho_zeta::targets(self.out, x);
-            let at = rho_zeta::At {
-                strings,
-                e_core,
-                active: &into,
-                sigma: &mut point.sigma,
-                x_o: cp_o,
-                x_c: cp_c,
-                x_t: &tangents.found.theta[..],
-                columns: part(&zt.v, 0, x * size),
-            };
-            let shares = rho_zeta::state_and_pairs(r.view, held, at, &mut own, to)?;
-            zeta_shares = Some(shares);
-        } else {
-            let home = self.io.take().expect("the copies' host end is home");
-            let h_z = down(held, home, &zt.z, size)?;
-            let matrices = fock_matrices(&mut point.matrices, m2, count);
-            let passes = Passes {
-                terms: &mut zt.terms,
-                walk: &mut tangents.walk,
-                sigma: &mut point.sigma,
-                connection: spans.connection,
-                explicit: spans.explicit,
-            };
-            let at = LAb {
-                manager: r.manager,
-                shared,
-                aux: r.aux,
-                strings,
-                c: r.c,
-                h: r.h,
-                fock: &matrices,
-                rdm1: part(&point.rdms[0], 0, a * a),
-                rdm2: part(&point.rdms[1], 0, a.pow(4)),
-                root: r.vector,
-                s_x,
-                h_x,
-                metric: r.metric,
-                m1,
-                e_core,
-                into: &into,
-                z: &h_z[..size],
-            };
-            l_ab(held, passes, scratch, &at, z_lxy)?;
+        match spans.own {
+            Own::Qd(own) => {
+                // L_AB is folded into `DfHessian<Casscf>`'s explicit pass at
+                // a QD state; E_ρ's two places and ζ's shares over the
+                // columns.
+                let reuse = Reused {
+                    rdms: point.rdms.each_mut(),
+                    matrices: point.matrices.each_mut(),
+                };
+                let mut own = rho_zeta::Own::carve(own.zeta, own.e_rho, scratch, reuse);
+                let to = rho_zeta::targets(self.out, x);
+                let at = rho_zeta::At {
+                    strings,
+                    e_core,
+                    active: &into,
+                    sigma: &mut point.sigma,
+                    x_o: cp_o,
+                    x_c: cp_c,
+                    x_t: &tangents.found.theta[..],
+                    columns: part(&zt.v, 0, x * size),
+                };
+                let shares = rho_zeta::state_and_pairs(r.view, held, at, &mut own, to)?;
+                zeta_shares = Some(shares);
+            }
+            Own::One(tenants) => {
+                let home = self.io.take().expect("the copies' host end is home");
+                let h_z = down(held, home, &zt.z, size)?;
+                let matrices = fock_matrices(&mut point.matrices, m2, count);
+                let passes = Passes {
+                    terms: &mut zt.terms,
+                    walk: &mut tangents.walk,
+                    sigma: &mut point.sigma,
+                    tenants,
+                };
+                let at = LAb {
+                    manager: r.manager,
+                    shared,
+                    aux: r.aux,
+                    strings,
+                    c: r.c,
+                    h: r.h,
+                    fock: &matrices,
+                    rdm1: part(&point.rdms[0], 0, a * a),
+                    rdm2: part(&point.rdms[1], 0, a.pow(4)),
+                    root: r.vector,
+                    s_x,
+                    h_x,
+                    metric: r.metric,
+                    m1,
+                    e_core,
+                    into: &into,
+                    z: &h_z[..size],
+                };
+                l_ab(held, passes, scratch, &at, z_lxy)?;
+            }
         }
         let (q_rows, keyed) = (&tangents.kept.q, tangents.kept.keyed);
         if let (Some(d), Product::Qd(qd)) = (&tangents.dynamic, &product) {

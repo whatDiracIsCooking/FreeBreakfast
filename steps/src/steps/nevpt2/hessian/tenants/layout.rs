@@ -18,10 +18,10 @@ use fb_mrpt::functional::Functional;
 use product::{host_ends, product, sizes};
 
 use super::attribution::{Attribution, Composite, Measured, balanced};
-use super::{RUN, Tenants, WEIGHTS};
-use crate::Nevpt2Step;
+use super::{LAbTenants, RUN, Tenants, WEIGHTS};
 use crate::bus::Shared;
 use crate::steps::casscf::CasscfStep;
+use crate::steps::casscf::hessian::beside_qd;
 use crate::steps::selection::Space;
 
 mod product;
@@ -102,7 +102,7 @@ impl<'a> Counts<'a> {
         let dim = sets.0.count() * sets.1.count();
         let orbitals = (m, nc, a);
         let casscf = shared.options::<CasscfStep>();
-        let quasi = shared.options::<Nevpt2Step>().quasi_degenerate && casscf.nroots > 1;
+        let quasi = beside_qd(&shared.config);
         let weights = match quasi {
             true => resolved(&casscf.weights, casscf.nroots, None)?,
             false => WEIGHTS.to_vec(),
@@ -155,10 +155,10 @@ impl Laid {
     }
 }
 
-/// The point's tenants: the explicit pass's region, the strings, the
-/// sigma, the integrals, the RDMs, the Fock and the point.
+/// The point's tenants: the explicit pass's region at one root, the
+/// strings, the sigma, the integrals, the RDMs, the Fock and the point.
 struct Point {
-    explicit: hessian_explicit::Spans,
+    explicit: Option<hessian_explicit::Spans>,
     strings: StringSpans,
     sigma: SigmaSpans,
     integrals: [Span<f64>; 4],
@@ -176,14 +176,17 @@ struct Point {
 fn point(c: &Counts<'_>) -> Result<(Point, Laid)> {
     let dims = &c.shared.dims;
     let (n, q, a, m, sets) = (c.n, c.q, c.a, c.m, c.sets);
-    let explicit = hessian_explicit::Spans::new(&dims.eri, c.n_atom, c.orbitals, 1).with_rotation();
+    let explicit = (!c.quasi)
+        .then(|| hessian_explicit::Spans::new(&dims.eri, c.n_atom, c.orbitals, 1).with_rotation());
     let mut laid = Laid {
         device: Layout::new(),
         pinned: Layout::new(),
         measured: Measured::default(),
     };
-    let _: Span<u8> = laid.device.span(explicit.gpu0().0);
-    let _: Span<u8> = laid.pinned.span(explicit.gpu0().1);
+    if let Some(explicit) = &explicit {
+        let _: Span<u8> = laid.device.span(explicit.gpu0().0);
+        let _: Span<u8> = laid.pinned.span(explicit.gpu0().1);
+    }
     let strings = laid.of(Composite::Strings, |d, p| {
         StringSpans::new(d, p, sets, true)
     });
@@ -212,12 +215,14 @@ fn point(c: &Counts<'_>) -> Result<(Point, Laid)> {
     Ok((point, laid))
 }
 
-/// The walk's, the operator's, the connection's and the terms' tenants,
-/// then the runs', the stacks', the columns' and the multipliers'.
+/// The walk's, the operator's, one root's connection's and the terms'
+/// tenants, then the runs', the stacks', the columns' and the
+/// multipliers'.
 struct Operator {
     walk: derivative::Spans,
     op: third_derivative::Spans,
-    connection: exy::Spans,
+    /// The connection's beside the point's `explicit`; none of a QD state.
+    l_ab: Option<LAbTenants>,
     terms: sa_terms::Spans,
     run: [Span<f64>; 3],
     stacks: [Span<f64>; 8],
@@ -227,11 +232,17 @@ struct Operator {
     multipliers: [Span<f64>; 4],
 }
 
-/// The operator's tenants after the point's, over its `sigma`.
+/// The operator's tenants after the point's, over its `sigma`, and the
+/// connection's beside its `explicit` where it has one.
 ///
 /// # Errors
 /// [`third_derivative::Spans::new`]'s and [`sa_terms::Spans::new`]'s.
-fn operator(c: &Counts<'_>, sigma: &SigmaSpans, laid: &mut Laid) -> Result<Operator> {
+fn operator(
+    c: &Counts<'_>,
+    sigma: &SigmaSpans,
+    explicit: Option<hessian_explicit::Spans>,
+    laid: &mut Laid,
+) -> Result<Operator> {
     let dims = &c.shared.dims;
     let (q, m, x, s, sets) = (c.q, c.m, c.x, RUN, c.sets);
     let (orbitals, n_atom, rd, count) = (c.orbitals, c.n_atom, c.rd, c.count);
@@ -242,8 +253,11 @@ fn operator(c: &Counts<'_>, sigma: &SigmaSpans, laid: &mut Laid) -> Result<Opera
     let op = laid.of(Composite::Op, |d, p| {
         third_derivative::Spans::new((d, p), &dims.eri, (&sets.0, &sets.1), orbitals, c.r)
     })?;
-    let connection = laid.of(Composite::Connection, |d, p| {
-        exy::Spans::new((&mut *d, p), &dims.eri, n_atom, orbitals, 1).with_rotation(d)
+    let l_ab = explicit.map(|explicit| LAbTenants {
+        connection: laid.of(Composite::Connection, |d, p| {
+            exy::Spans::new((&mut *d, p), &dims.eri, n_atom, orbitals, 1).with_rotation(d)
+        }),
+        explicit,
     });
     let terms = laid.of(Composite::Terms, |d, p| {
         let sets = (c.dim, &c.weights[..]);
@@ -255,7 +269,10 @@ fn operator(c: &Counts<'_>, sigma: &SigmaSpans, laid: &mut Laid) -> Result<Opera
             (s, s),
             c.rotations,
         )
-        .map(|t| t.with_lxy((d, p), n_atom))
+        .map(|t| match l_ab {
+            Some(_) => t.with_lxy((d, p), n_atom),
+            None => t,
+        })
     })?;
     let device = &mut laid.device;
     let run = [3 * s * m * m, 3 * s * m * m, 3 * s * q * m * m].map(|l| device.span(l));
@@ -269,7 +286,7 @@ fn operator(c: &Counts<'_>, sigma: &SigmaSpans, laid: &mut Laid) -> Result<Opera
     Ok(Operator {
         walk,
         op,
-        connection,
+        l_ab,
         terms,
         run,
         stacks,
@@ -284,6 +301,7 @@ fn operator(c: &Counts<'_>, sigma: &SigmaSpans, laid: &mut Laid) -> Result<Opera
 /// `lwork` syevd's work at an order on gpu0 (under PC); the derivative's
 /// runs of [`RUN`] atoms. The coordinates' stacks are charged at
 /// `3 n_atom` under fewer `[hessian] coordinates` too, an upper bound.
+/// L_AB's tenants are one root's alone, a partnered pair's SC-QD's.
 ///
 /// # Errors
 /// `Unsupported` past a 32-bit extent; `lwork`'s; [`directions`]'; [`Pairs::new`]'s,
@@ -306,16 +324,15 @@ pub(in crate::steps::nevpt2::hessian) fn layout(
         f,
     })?;
     let (point, mut laid) = point(&c)?;
-    let op = operator(&c, &point.sigma, &mut laid)?;
+    let op = operator(&c, &point.sigma, point.explicit, &mut laid)?;
     let sizes = sizes(&c, &point.sigma, lwork)?;
-    let product = product(&c, &point.sigma, &sizes, &mut laid)?;
+    let product = product(&c, &point.sigma, &sizes, op.l_ab, &mut laid)?;
     let host = host_ends(&c, &sizes, product.rotation_host, &mut laid.pinned);
     let t = Tenants {
         device: laid.device,
         pinned: laid.pinned,
         directions: sizes.directions,
         pc: sizes.pc,
-        explicit: point.explicit,
         strings: point.strings,
         sigma: point.sigma,
         integrals: point.integrals,
@@ -326,7 +343,6 @@ pub(in crate::steps::nevpt2::hessian) fn layout(
         point: point.point,
         walk: op.walk,
         op: op.op,
-        connection: op.connection,
         terms: op.terms,
         run: op.run,
         stacks: op.stacks,
@@ -335,7 +351,7 @@ pub(in crate::steps::nevpt2::hessian) fn layout(
         columns: op.columns,
         multipliers: op.multipliers,
         pc_tenants: product.pc_tenants,
-        qd: product.qd,
+        own: product.own,
         work: product.work,
         m1: product.m1,
         h_first: host.h_first,

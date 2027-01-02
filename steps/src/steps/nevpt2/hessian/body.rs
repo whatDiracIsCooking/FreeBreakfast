@@ -19,11 +19,10 @@ use fb_core_gpu::flow::{Held, View};
 use fb_mcscf::orbital_pairs::Pairs;
 use reads::{Body, Lens, Reads};
 
-use super::e_rho::ERhoTenants;
 use super::files::Nevpt2HessianResponseOutput;
-use super::qd::{self, ZetaTenants};
+use super::qd;
 use super::response::Nevpt2HessianResponseStep;
-use super::tenants::{Tenants, layout};
+use super::tenants::{Own, Tenants, layout};
 use crate::bus::MainBus;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::hessian::response::CasscfHessianResponseStep;
@@ -45,13 +44,14 @@ struct Staged {
     io: Span<f64>,
 }
 
-/// `t`'s spans handed to the stages that carve them, a QD state's `pair`
-/// and `own` ([`qd::roots`]') with the product's and the Z terms'.
-fn staged(
-    t: Tenants,
-    pair: Option<[Span<f64>; 2]>,
-    own: Option<(ZetaTenants, ERhoTenants)>,
-) -> Staged {
+/// `t`'s spans handed to the stages that carve them, SC-QD's partnered
+/// pair's with the product's and the rest of its `own` with the Z terms'.
+fn staged(t: Tenants) -> Staged {
+    let mut own = t.own;
+    let pair = match &mut own {
+        Own::Qd(q) => q.pair.take(),
+        Own::One(_) => None,
+    };
     Staged {
         point: point::Spans {
             strings: t.strings,
@@ -89,8 +89,6 @@ fn staged(
             terms: t.terms,
             columns: t.columns,
             h_lxl: t.h_lxl,
-            connection: t.connection,
-            explicit: t.explicit,
             own,
         },
         io: t.h_io,
@@ -109,7 +107,7 @@ pub(super) fn compute(
     let aux = aux_basis::<Nevpt2HessianResponseStep>(shared)?;
     let (space, sets) = space(shared)?;
     let f = functional(shared, &space);
-    let mut t = layout(shared, &space, &sets, &f, |k| held.gpu(GPU0).syevd_lwork(k))?;
+    let t = layout(shared, &space, &sets, &f, |k| held.gpu(GPU0).syevd_lwork(k))?;
     let (n, q, a, nc) = (dims.n_ao, dims.eri.n_aux, space.n_act, space.n_core);
     let (m, n_atom) = (n, dims.n_atom);
     let (m2, qm2, x) = (m * m, q * m * m, 3 * n_atom);
@@ -117,9 +115,8 @@ pub(super) fn compute(
     let (count, dim) = (pairs.count(), sets.0.count() * sets.1.count());
     // A QD state's roots and rotations ([`qd::roots`]), else one root.
     let casscf = view.read(CasscfStep);
-    let own = qd::roots(&mut t, &casscf);
+    let own = qd::roots(&t.own, &casscf);
     let (roots, rotations, weights) = (own.n, own.rotations, &own.weights[..]);
-    let quasi = own.pair.is_some();
     let rd = roots * dim;
     let theta_len = rotations.slots(weights);
     let size = count + rd + theta_len;
@@ -131,7 +128,7 @@ pub(super) fn compute(
     );
     let manager = eri.fitted()?;
     let pc = t.pc;
-    let spans = staged(t, own.pair, own.own);
+    let spans = staged(t);
     let r = Reads {
         view,
         scratch,
@@ -150,7 +147,7 @@ pub(super) fn compute(
         vector: part(casscf.vectors(), 0, rd),
         metric: part(&metric.gpus()[GPU0], 0, q * q),
         weights,
-        quasi,
+        quasi: own.quasi,
         rotations,
         pc,
         lens: Lens {

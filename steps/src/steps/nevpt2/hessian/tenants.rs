@@ -1,10 +1,11 @@
 //! `nevpt2_hessian_response`'s scratch on gpu0 ([`layout()`]), in a module
 //! of its own beside the step, which would pass its length's cap with it:
 //! `hessian_explicit`'s tenants at the region's start, which lay
-//! themselves out from it, then the point's (the strings, a sigma, the
-//! active-space integrals, γ and Γ, the Fock matrices, h and B over every
-//! orbital), the derivative's walk, the third-derivative operator, the
-//! connection, `sa_terms`' with L_xy's, the run's first derivatives, its
+//! themselves out from it (one root's alone), then the point's (the
+//! strings, a sigma, the active-space integrals, γ and Γ, the Fock
+//! matrices, h and B over every orbital), the derivative's walk, the
+//! third-derivative operator, the connection (one root's alone),
+//! `sa_terms`', with L_xy's at one root, the run's first derivatives, its
 //! Cartesian tangents, Qᵀ, the coordinates' stacks, the columns and the
 //! multipliers, PC's products, their pairing and the degenerate pairs'
 //! readings, and one scratch the tangents, the product and the rotation
@@ -23,6 +24,7 @@ use super::product::Pc;
 use super::qd::QdTenants;
 
 mod attribution;
+pub(super) mod calls;
 mod copies;
 mod layout;
 pub(super) use copies::{copy_up, down, keep, up};
@@ -37,6 +39,26 @@ pub(super) const RUN: usize = 1;
 
 /// The class walks' batch: the widest the product's scratch holds.
 pub(super) const BATCH: Batch = Batch::Budget;
+
+/// What L_AB's pass takes past the shared tenants ([`l_ab`]), one root's
+/// alone: a QD state's L_AB is in `DfHessian<Casscf>`'s explicit pass.
+///
+/// [`l_ab`]: super::terms::l_ab
+pub(super) struct LAbTenants {
+    pub(super) connection: exy::Spans,
+    /// The explicit pass's, at the region's start.
+    pub(super) explicit: hessian_explicit::Spans,
+}
+
+/// The tenants only one root's or only a QD state's path reads.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one is laid out a call and moved into its body; it is never stored"
+)]
+pub(super) enum Own {
+    One(LAbTenants),
+    Qd(QdTenants),
+}
 
 /// PC's product's tenants, empty but the flag's under SC.
 pub(super) struct PcTenants {
@@ -65,8 +87,6 @@ pub(super) struct Tenants {
     pub(super) directions: usize,
     /// PC's floor and `syevd`'s work; none under SC.
     pub(super) pc: Option<Pc>,
-    /// The explicit pass's, at the region's start.
-    pub(super) explicit: hessian_explicit::Spans,
     pub(super) strings: StringSpans,
     pub(super) sigma: SigmaSpans,
     /// h_eff, the active ERIs, ppaa and papa.
@@ -81,7 +101,6 @@ pub(super) struct Tenants {
     pub(super) point: [Span<f64>; 3],
     pub(super) walk: derivative::Spans,
     pub(super) op: third_derivative::Spans,
-    pub(super) connection: exy::Spans,
     pub(super) terms: sa_terms::Spans,
     /// A run's h^x, τ^x and W^x.
     pub(super) run: [Span<f64>; 3],
@@ -102,8 +121,8 @@ pub(super) struct Tenants {
     /// PC's product's own ([`PcTenants`]); a QD state's product's every
     /// direction and their pairing there too.
     pub(super) pc_tenants: PcTenants,
-    /// A QD state's own; none at one root.
-    pub(super) qd: Option<QdTenants>,
+    /// One root's own, or a QD state's.
+    pub(super) own: Own,
     /// The tangents', the product's and the rotation terms' device scratch.
     pub(super) work: Span<f64>,
     /// M¹ on gpu0.

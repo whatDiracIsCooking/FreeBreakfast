@@ -7,8 +7,6 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
-use fb_integrals::df_eri::{EriManager, PassSize};
-use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms};
 use fb_mrpt::intermediates::Lowerings;
 use fb_mrpt::nevpt2::hessian_product::{
     pc_hessian_product_pool, qd_pc_uniform_hessian_product_pool, qd_sc_hessian_product_pool,
@@ -22,7 +20,7 @@ pub use super::files::Nevpt2HessianResponseOutput;
 use super::files::{PARTS, Report};
 pub use super::request::Nevpt2HessianRequest;
 use super::skeleton::Nevpt2HessianSkeletonStep;
-use super::tenants::layout;
+use super::tenants::{Own, calls, layout};
 use super::{body, hab, pairs_dw, qd_pairs, request, rho_zeta, z_terms};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
@@ -171,9 +169,7 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
         Placement::AllGpus
     }
 
-    /// Its calls' least: the derivative's walk, `sa_terms`' operator, the
-    /// connection's transform, the rotated explicit pass, the active-space
-    /// integrals, the Fock's pass and B's transform; under
+    /// Its calls' least (the `tenants` module's `calls`); under
     /// [`Nevpt2HessianRequest::coupling_pairs`] the eigenvector response's
     /// pairs kept.
     fn demands(shared: &Shared, gpus: usize, on: &mut Demands<'_, MainBus, Self>) {
@@ -181,19 +177,7 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
         let (Ok((space, _)), Some(aux)) = (space(shared), &shared.aux) else {
             return;
         };
-        let (eri, d) = (shared.options::<EriStep>(), &shared.dims.eri);
-        let (m, nc, a) = (d.n_ao, space.n_core, space.n_act);
-        let calls = [
-            derivative::least(d, aux, (m, nc, a)),
-            sa_terms::least(d, aux, m),
-            exy::least(d, m),
-            hessian_explicit::rotated_least(d, aux, (m, nc, a), gpus.max(1)),
-            EriManager::active_space_least(d, (m, a), eri.ring),
-            EriManager::jk_least(d, (Some(nc + a), 1), PassSize::new(2, eri.ring)),
-            EriManager::transform_least(d, (m, m)),
-        ];
-        let (device, pinned) =
-            (calls.into_iter()).fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)));
+        let (device, pinned) = calls::least(shared, aux, &space, gpus);
         on.bytes(EriStep, device, pinned);
     }
 
@@ -201,9 +185,9 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
     /// layout, the product's batch at
     /// [`directions`](Nevpt2HessianResponseOutput::directions), SC's
     /// partners two sets of it, PC's every product and their pairing, and
-    /// the rotation terms' four `k n_mo²` stacks), the explicit pass's on
-    /// every other GPU, the manager's lock and every GPU's; under PC, the
-    /// product's base walks' U, V, M and M_Δ on the heap, a slab each
+    /// the rotation terms' four `k n_mo²` stacks), at one root the explicit
+    /// pass's on every other GPU, the manager's lock and every GPU's; under
+    /// PC, the product's base walks' U, V, M and M_Δ on the heap, a slab each
     /// (`pc_hessian_product_pool`'s at the roots, one or a QD state's;
     /// under the uniform perturber space `qd_pc_uniform_hessian_product_pool`'s);
     /// under SC-QD, the pair walks' rows, a slab each
@@ -225,31 +209,31 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
         shared.config.refuse_conventional(Self::NAME)?;
         let aux = aux_basis::<Self>(shared)?;
         let (space, sets) = space(shared)?;
-        let (d, limit) = (&shared.dims.eri, shared.options::<EriStep>().mem_per_gpu);
-        let (m, nc, a) = (d.n_ao, space.n_core, space.n_act);
-        derivative::fits(d, aux, (m, nc, a), limit)?;
-        sa_terms::fits(d, aux, m, limit)?;
-        exy::fits(d, m, limit)?;
-        hessian_explicit::fits(d, aux, (nc, a), budget.gpus(), limit)?;
+        calls::fits(shared, aux, &space, budget.gpus())?;
         let f = functional(shared, &space);
         let t = layout(shared, &space, &sets, &f, |k| shared.syevd_lwork(budget, k))?;
         budget.scratch(GPU0, Kind::Device, t.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
-        for gpu in 1..budget.gpus() {
-            let (device, pinned) = t.explicit.others();
-            budget.scratch(gpu, Kind::Device, device);
-            budget.scratch(gpu, Kind::Pinned, pinned);
+        if let Own::One(l_ab) = &t.own {
+            let (device, pinned) = l_ab.explicit.others();
+            for gpu in 1..budget.gpus() {
+                budget.scratch(gpu, Kind::Device, device);
+                budget.scratch(gpu, Kind::Pinned, pinned);
+            }
         }
         lock_eri_and_every_gpu(budget);
         let x = 3 * shared.dims.n_atom;
-        let roots = t.qd.as_ref().map_or(1, |q| q.weights.len());
-        let lens: Vec<usize> = match (&t.pc, &t.qd) {
+        let roots = match &t.own {
+            Own::One(_) => 1,
+            Own::Qd(q) => q.weights.len(),
+        };
+        let lens: Vec<usize> = match (&t.pc, &t.own) {
             (Some(pc), _) if pc.uniform => {
                 qd_pc_uniform_hessian_product_pool(&f.counts, roots).collect()
             }
             (Some(_), _) => pc_hessian_product_pool(&f.counts, roots).collect(),
-            (None, Some(_)) => qd_sc_hessian_product_pool(&f.counts, roots).collect(),
-            (None, None) => Vec::new(),
+            (None, Own::Qd(_)) => qd_sc_hessian_product_pool(&f.counts, roots).collect(),
+            (None, Own::One(_)) => Vec::new(),
         };
         let slabs = lens.into_iter().map(|len| budget.heap(len)).collect();
         let kept = budget.request::<Self::Request>().kept_tangents.then(|| {
@@ -257,7 +241,8 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
                 coordinates(shared)?.0.k(),
                 roots * sets.0.count() * sets.1.count(),
             );
-            let column = [m * m, d.n_aux * m * m, rd, m * m, m * m];
+            let (m, q) = (shared.dims.n_ao, shared.dims.eri.n_aux);
+            let column = [m * m, q * m * m, rd, m * m, m * m];
             Ok((column.map(|l| budget.heap(k * l)), budget.heap(k * x)))
         });
         Ok(Nevpt2HessianResponseOutput {

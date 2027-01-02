@@ -29,7 +29,7 @@ pub(super) struct Spans {
     pub(super) multipliers: [Span<f64>; 4],
     pub(super) h_work: Span<f64>,
     pub(super) pc_tenants: PcTenants,
-    /// A partnered pair's spans, a QD state's.
+    /// A partnered pair's spans, SC-QD's.
     pub(super) pair: Option<[Span<f64>; 2]>,
 }
 
@@ -113,11 +113,11 @@ impl<'a> Body<'_, 'a> {
             work: &mut tangents.work,
         };
         let z_c = part(&zc, 0, r.lens.m2);
-        let (product, qd_carve) = match spans.pair {
+        let (product, qd_carve) = match r.quasi {
             // W = R_P R_Pᵀ of the state's H_eff eigenvector, term (ii)'s.
-            Some(pair) => {
+            true => {
                 let w = w_of(r.lagrangian, ev.as_deref())?;
-                let mut carve = QdCarve::carve(spans.pc_tenants, pair, scratch);
+                let mut carve = QdCarve::carve(spans.pc_tenants, spans.pair, scratch);
                 let dynamic = tangents.dynamic.as_ref();
                 let slot = dynamic.and_then(|d| d.slot(at.q.rows()));
                 let wz = Wz {
@@ -128,7 +128,7 @@ impl<'a> Body<'_, 'a> {
                 let terms = qd_state(held, &at, wz, &mut carve, run.again())?;
                 (Product::Qd(terms), Some(carve))
             }
-            None => (
+            false => (
                 product(held, &at, spans.pc_tenants, scratch, z_c, run.again())?,
                 None,
             ),

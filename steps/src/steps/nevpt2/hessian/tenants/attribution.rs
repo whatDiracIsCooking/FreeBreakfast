@@ -6,7 +6,7 @@ use std::fmt;
 
 use fb_core_gpu::budget::{Layout, Span};
 
-use super::Tenants;
+use super::{Own, Tenants};
 
 /// A tenant `layout` lays out through a constructor of its own, whose
 /// spans it does not hold apart.
@@ -83,10 +83,13 @@ fn both(t: &Tenants, name: &'static str, c: Composite) -> [Row; 2] {
     })
 }
 
-/// The rows of the point's tenants: the explicit pass's region, the
+/// The rows of the point's tenants: one root's explicit pass's region, the
 /// strings, the sigma, the integrals, the RDMs, the Fock and the point.
 fn point_rows(t: &Tenants) -> impl Iterator<Item = Row> + '_ {
-    let explicit = t.explicit.gpu0();
+    let explicit = match &t.own {
+        Own::One(l_ab) => l_ab.explicit.gpu0(),
+        Own::Qd(_) => (0, 0),
+    };
     let head = [false, true].map(|pinned| Row {
         name: "explicit",
         pinned,
