@@ -47,6 +47,7 @@ mod dynamic;
 mod eigenvector;
 mod product_terms;
 mod rotation;
+mod w_pass;
 
 pub use degenerate::{
     DegenerateTerms, clusters, degenerate_pairs, degenerate_scratch, degenerate_terms,
@@ -58,6 +59,7 @@ pub use product_terms::{
     sc_product_terms_scratch,
 };
 pub use rotation::{RotationTerms, rotation_scratch, rotation_terms};
+pub use w_pass::{WRows, WRun, WSource, w_pass, w_pass_scratch};
 
 /// The coordinates' rows are orthonormal to this (Q Qᵀ = 1), so that
 /// Q H Qᵀ is the Hessian in them.
