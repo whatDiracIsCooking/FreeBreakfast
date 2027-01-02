@@ -175,6 +175,7 @@ mod nevpt2_dyall_offroot_device;
 mod nevpt2_gradient_device;
 mod nevpt2_hessian_product_device;
 mod nevpt2_hessian_tangents_device;
+mod nevpt2_hessian_w_pass_device;
 mod nevpt2_integrals_adjoint_device;
 mod nevpt2_integrals_device;
 mod nevpt2_integrals_mo_blocks_device;
