@@ -17,7 +17,7 @@ card, the RTX 3080 (10 GiB).
 | [`directions_degenerate.md`](directions_degenerate.md) | #7909 | `directions_degenerate` | The degenerate inactive pairs' Hessian terms with no stored derivative of B |
 | [`pc_walk.md`](pc_walk.md) | #7856 | `pc_walk` | PC-NEVPT2's second-order walk over several directions at once |
 | [`stages.md`](stages.md) | #7857 | `stages/model.py`, no crate | One step's stages sharing device memory: a budget extension against splitting the step |
-| `casscf_response.md` (to come) | #7858 | `casscf_response` | The CASSCF response solved over an explicit orbital Hessian |
+| [`casscf_response.md`](casscf_response.md) | #7858 | `casscf_response` | The CASSCF response solved over an explicit orbital Hessian |
 | [`ccsd_solves.md`](ccsd_solves.md) | #7859 | `ccsd_solves` | DF-CCSD's first-order amplitude solves in fewer sigmas: a start, preconditioners, and the DIIS restart's cause |
 | [`ccsd_products.md`](ccsd_products.md) | #7860 | `ccsd_products` | DF-CCSD's per-coordinate host products by threaded dgemm and on the GPU |
 | `mp2_response.md` (to come) | #7861 | `mp2_response` | DF-MP2's first-order response phase without rebuilding the zeroth-order amplitudes |
