@@ -173,6 +173,7 @@ mod nevpt2_device;
 mod nevpt2_dyall_offroot_derivatives_device;
 mod nevpt2_dyall_offroot_device;
 mod nevpt2_gradient_device;
+mod nevpt2_hessian_degenerate_batch_device;
 mod nevpt2_hessian_product_device;
 mod nevpt2_hessian_rotation_device;
 mod nevpt2_hessian_tangents_device;

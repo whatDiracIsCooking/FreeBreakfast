@@ -50,7 +50,9 @@ mod rotation;
 mod w_pass;
 
 pub use degenerate::{
-    DegenerateTerms, clusters, degenerate_pairs, degenerate_scratch, degenerate_terms,
+    DegenerateTerms, PairReadings, QdReading, ReadingPoint, ReadingRun, clusters,
+    degenerate_pairing, degenerate_pairs, degenerate_part, degenerate_readings,
+    degenerate_readings_scratch, degenerate_scratch, degenerate_terms,
 };
 pub use dynamic::{dynamic_first, dynamic_second};
 pub use eigenvector::{EigenvectorResponse, eigenvector_response};

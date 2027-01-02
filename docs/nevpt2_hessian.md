@@ -893,7 +893,8 @@ join) past six orbitals, naming them, which only pairs under the floor can
 still join; `degenerate_terms` reads the terms by
 `pc_hessian_product` at the run's floor and z = 0 at the turned point
 (Uᵀ h U, Uᵀ B_Q U), C itself never turned, the pairing with every t_j
-by three gemvs at U · Uᵀ of h̄'s and each Λ_Q's change. It is
+at U · Uᵀ of h̄'s and each Λ_Q's change, Ḃ's share apart
+(`degenerate_pairing`). It is
 `nevpt2_hessian_response`'s, after the product, the part `degenerate` in
 the coordinates and brought back as Qᵀ P Q like the product's; the
 report and `hessian.json` gain `degenerate_pairs`, `degenerate_clusters`
